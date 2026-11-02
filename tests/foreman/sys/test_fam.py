@@ -29,7 +29,6 @@ from robottelo.constants import (
 )
 from robottelo.enums import InstallMethod
 from robottelo.hosts import IPAHost
-from robottelo.utils.installer import InstallerCommand
 
 
 @pytest.fixture
@@ -184,8 +183,7 @@ def idm_sat(satellite_factory, ad_data):
     new_sat.enable_satellite_ipv6_http_proxy()
     new_sat.register_to_cdn()
     ipa_host = IPAHost(new_sat)
-    ipa_host.enroll_idm_and_configure_external_auth()
-    new_sat.install(InstallerCommand('foreman-ipa-authentication-api true'))
+    ipa_host.enroll_idm_and_configure_external_auth(enable_api=True)
     # Installs requests-gssapi package to be able to use GSSAPI authentication
     new_sat.execute('yum -y --disableplugin=foreman-protector install python3-requests-gssapi')
     # Configures hammer to use sessions and negotiate auth
