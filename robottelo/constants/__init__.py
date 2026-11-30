@@ -614,32 +614,32 @@ REPOS = {
         },
         'rhel9_bos': {
             'id': 'rhel-9-for-x86_64-baseos-kickstart',
-            'name': 'Red Hat Enterprise Linux 9 for x86_64 - BaseOS Kickstart 9.8',
-            'version': '9.8',
+            'name': 'Red Hat Enterprise Linux 9 for x86_64 - BaseOS Kickstart 9.9',
+            'version': '9.9',
             'reposet': REPOSET['kickstart']['rhel9_bos'],
             'product': PRDS['rhel9'],
             'distro': 'rhel9',
         },
         'rhel9_aps': {
             'id': 'rhel-9-for-x86_64-appstream-kickstart',
-            'name': 'Red Hat Enterprise Linux 9 for x86_64 - AppStream Kickstart 9.8',
-            'version': '9.8',
+            'name': 'Red Hat Enterprise Linux 9 for x86_64 - AppStream Kickstart 9.9',
+            'version': '9.9',
             'reposet': REPOSET['kickstart']['rhel9_aps'],
             'product': PRDS['rhel9'],
             'distro': 'rhel9',
         },
         'rhel10_bos': {
             'id': 'rhel-10-for-x86_64-baseos-kickstart',
-            'name': 'Red Hat Enterprise Linux 10 for x86_64 - BaseOS Kickstart 10.2',
-            'version': '10.2',
+            'name': 'Red Hat Enterprise Linux 10 for x86_64 - BaseOS Kickstart 10.3',
+            'version': '10.3',
             'reposet': REPOSET['kickstart']['rhel10_bos'],
             'product': PRDS['rhel10'],
             'distro': 'rhel10',
         },
         'rhel10_aps': {
             'id': 'rhel-10-for-x86_64-appstream-kickstart',
-            'name': 'Red Hat Enterprise Linux 10 for x86_64 - AppStream Kickstart 10.2',
-            'version': '10.2',
+            'name': 'Red Hat Enterprise Linux 10 for x86_64 - AppStream Kickstart 10.3',
+            'version': '10.3',
             'reposet': REPOSET['kickstart']['rhel10_aps'],
             'product': PRDS['rhel10'],
             'distro': 'rhel10',
@@ -769,8 +769,8 @@ REPOS = {
 # RHEL versions for LEAPP testing
 RHEL7_VER = '7.9'
 RHEL8_VER = '8.10'
-RHEL9_VER = '9.8'
-RHEL10_VER = '10.2'
+RHEL9_VER = '9.9'
+RHEL10_VER = '10.3'
 
 BULK_REPO_LIST = [
     REPOS['rhel7_optional'],
@@ -930,7 +930,6 @@ REAL_RHEL7_0_2_PACKAGE_FILENAME = 'python2-psutil-5.7.2-2.el7sat.x86_64.rpm'
 REAL_RHEL8_1_PACKAGE_NAME = 'puppet-agent'  # for RHSA-2022:4867
 REAL_RHEL8_1_PACKAGE_FILENAME = 'puppet-agent-6.19.1-1.el8sat.x86_64'
 REAL_RHEL8_2_PACKAGE_FILENAME = 'puppet-agent-6.26.0-1.el8sat.x86_64'
-FAKE_0_CUSTOM_PACKAGE_GROUP_NAME = 'birds'
 FAKE_3_YUM_OUTDATED_PACKAGES = [
     'acme-package-1.0.1-1.noarch',
     'ant-7.7.5-1.noarch',
@@ -1057,12 +1056,6 @@ FAKE_11_YUM_ENHANCEMENT_ERRATUM = [
 ]
 FAKE_11_YUM_ENHANCEMENT_ERRATUM_COUNT = len(FAKE_11_YUM_ENHANCEMENT_ERRATUM)
 
-FAKE_0_CUSTOM_PACKAGE_GROUP = [
-    'cockateel-3.1-1.noarch',
-    'duck-0.6-1.noarch',
-    'penguin-0.9.1-1.noarch',
-    'stork-0.12-2.noarch',
-]
 FAKE_1_YUM_REPO_RPMS = ['bear-4.1-1.noarch.rpm', 'camel-0.1-1.noarch.rpm', 'cat-1.0-1.noarch.rpm']
 FAKE_3_YUM_REPO_RPMS = [
     'ant-7.7.7-1.noarch.rpm',
@@ -1675,7 +1668,6 @@ PERMISSIONS = {
         'unattach_subscriptions',
         'import_manifest',
         'delete_manifest',
-        'manage_subscription_allocations',
     ],
     'Organization': [
         'view_organizations',
@@ -1685,6 +1677,7 @@ PERMISSIONS = {
         'assign_organizations',
         'import_content',
         'export_content',
+        'manage_subscription_allocations',
     ],
     'Katello::SyncPlan': [
         'view_sync_plans',
@@ -2159,7 +2152,7 @@ FOREMAN_TEMPLATES_NOT_IMPORTED_COUNT = {
     'PUPPET_ENABLED': 8,
     'PUPPET_DISABLED': 9,
 }
-FOREMAN_TEMPLATE_IMPORT_API_URL = 'http://api.github.com/repos/SatelliteQE/foreman_templates'
+FOREMAN_TEMPLATE_IMPORT_API_URL = 'https://api.github.com/repos/SatelliteQE/foreman_templates'
 
 FOREMAN_TEMPLATE_TEST_TEMPLATE = (
     'https://raw.githubusercontent.com/SatelliteQE/foreman_templates/example/example_template.erb'
@@ -2167,6 +2160,7 @@ FOREMAN_TEMPLATE_TEST_TEMPLATE = (
 
 FOREMAN_TEMPLATE_ROOT_DIR = '/usr/share/foreman_templates'
 FOREMAN_CONFIG_SETTINGS_YAML = '/usr/share/foreman/config/settings.yaml'
+SETTINGS_YAML_SECRET = 'foreman-settings-yaml'
 
 DEFAULT_SYSPURPOSE_ATTRIBUTES = {
     'service_level': ('sla', 'Self-Support', 'Standard', 'Premium'),
@@ -2246,6 +2240,8 @@ RHSSO_NEW_GROUP = {
 RHSSO_RESET_PASSWORD = {"temporary": "false", "type": "password", "value": ""}
 
 LOGIN_DELEGATION_LOGOUT_URL = "https://theforeman.org/"
+
+ANSIBLE_ROLES_PATH = '/var/lib/foreman-proxy/ansible/roles'
 
 FOREMAN_ANSIBLE_MODULES = [
     "activation_key",
@@ -2503,9 +2499,6 @@ WEBHOOK_EVENTS = [
     "actions.remote_execution.run_host_job_ansible_run_playbook_succeeded",
     "actions.remote_execution.run_host_job_foreman_openscap_run_scans_succeeded",
     "actions.remote_execution.run_host_job_katello_errata_install_succeeded",
-    "actions.remote_execution.run_host_job_katello_group_install_succeeded",
-    "actions.remote_execution.run_host_job_katello_group_remove_succeeded",
-    "actions.remote_execution.run_host_job_katello_group_update_succeeded",
     "actions.remote_execution.run_host_job_katello_module_stream_action_succeeded",
     "actions.remote_execution.run_host_job_katello_package_install_succeeded",
     "actions.remote_execution.run_host_job_katello_package_remove_succeeded",
@@ -2658,7 +2651,7 @@ class InstallationServices:
         'iop-core-puptoo',
         'iop-core-yuptoo',
         'iop-service-advisor-backend-api',
-        'iop-service-advisor-backend',
+        'iop-service-advisor-backend-service',
         'iop-service-remediations-api',
         'iop-service-vmaas-reposcan',
         'iop-service-vmaas-webapp-go',

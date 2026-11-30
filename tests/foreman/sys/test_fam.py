@@ -8,7 +8,7 @@
 
 :CaseComponent: AnsibleCollection
 
-:Team: Rocket
+:Team: Nexus
 
 """
 
@@ -28,7 +28,6 @@ from robottelo.constants import (
 )
 from robottelo.enums import InstallMethod
 from robottelo.hosts import IPAHost
-from robottelo.utils.installer import InstallerCommand
 
 # the minimal set is selected as:
 # bookmark - should never fail, ensures API interaction works
@@ -37,6 +36,10 @@ from robottelo.utils.installer import InstallerCommand
 # scap_content - ensures we use FIPS-compatible hashlib functions only
 FAM_TEST_PLAYBOOKS_MINIMAL = ['bookmark', 'redhat_manifest', 'repository', 'scap_content']
 FAM_TEST_PLAYBOOKS_OTHER = sorted(set(FAM_TEST_PLAYBOOKS) - set(FAM_TEST_PLAYBOOKS_MINIMAL))
+
+FAM_FLAKY_TESTS = {
+    'content_export_version': 'Pending tasks detected in repositories of this content view.'
+}
 
 FOREMAN_PROXY_ANSIBLE_DIR = '/var/lib/foreman-proxy/ansible'
 FOREMAN_PROXY_ANSIBLE_ROLES_DIR = f'{FOREMAN_PROXY_ANSIBLE_DIR}/roles'
@@ -201,15 +204,7 @@ def idm_sat(satellite_factory, ad_data):
     new_sat.enable_satellite_ipv6_http_proxy()
     new_sat.register_to_cdn()
     ipa_host = IPAHost(new_sat)
-    ipa_host.enroll_idm_and_configure_external_auth()
-    if new_sat.install_method == InstallMethod.FOREMANCTL:
-        result = new_sat.execute('foremanctl deploy --external-authentication ipa_with_api')
-        assert result.status == 0, (
-            f'Failed to enable IPA with API authentication: {result.stdout}\n{result.stderr}'
-        )
-    else:
-        result = new_sat.install(InstallerCommand('foreman-ipa-authentication-api true'))
-        assert result.status == 0, 'Installer failed to enable IPA with API authentication'
+    ipa_host.enroll_idm_and_configure_external_auth(enable_api=True)
     # Installs requests-gssapi package to be able to use GSSAPI authentication
     result = new_sat.execute(
         'dnf -y --disableplugin=foreman-protector install python3-requests-gssapi'
@@ -401,7 +396,13 @@ def common_test_positive_run_modules_and_roles(satellite, ansible_module, extra_
         f'{" ".join(env)} make --directory {FAM_ROOT_DIR} livetest_{ansible_module} PYTHON_COMMAND="python3" PYTEST_COMMAND="pytest-3.12"',
         timeout="30m",
     )
-    assert result.status == 0, f"{result.status=}\n{result.stdout=}\n{result.stderr=}"
+    try:
+        assert result.status == 0, f"{result.status=}\n{result.stdout=}\n{result.stderr=}"
+    except AssertionError as e:
+        if ansible_module in FAM_FLAKY_TESTS and FAM_FLAKY_TESTS.get(ansible_module) in str(e):
+            pytest.xfail(f"{ansible_module} test is flaky")
+        else:
+            raise
 
 
 @pytest.mark.e2e

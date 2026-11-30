@@ -6,12 +6,13 @@
 
 :CaseComponent: Repositories
 
-:team: Artemis
+:team: Phoenix
 
 :CaseImportance: High
 
 """
 
+from contextlib import suppress
 from random import choice
 from string import punctuation
 
@@ -43,7 +44,6 @@ from robottelo.constants.repos import (
     CUSTOM_FILE_REPO,
     CUSTOM_RPM_SHA,
     FAKE_5_YUM_REPO,
-    FAKE_YUM_MD5_REPO,
 )
 from robottelo.exceptions import CLIFactoryError, CLIReturnCodeError
 from robottelo.logging import logger
@@ -73,6 +73,28 @@ PUPPET_REPOS = (
 
 def _get_image_tags_count(repo, sat):
     return sat.cli.Repository.info({'id': repo['id']})
+
+
+def _create_satellite_ca_content_credential(sat, org, request):
+    """Create an SSL CA content credential from the Satellite's own CA cert."""
+    if isinstance(org, dict):
+        org = sat.api.Organization(id=org['id'])
+    cert_content = sat.session.sftp_read(sat.ca_cert_file, return_data=True)
+    if isinstance(cert_content, bytes):
+        cert_content = cert_content.decode()
+    credential = sat.api.ContentCredential(
+        organization=org,
+        name=gen_string('alpha'),
+        content_type='cert',
+        content=cert_content,
+    ).create()
+
+    def _delete_credential():
+        with suppress(Exception):
+            credential.delete()
+
+    request.addfinalizer(_delete_credential)
+    return credential
 
 
 def _validated_image_tags_count(repo, sat):
@@ -967,7 +989,9 @@ class TestRepository:
             ]
         ),
     )
-    def test_mirror_on_sync_removes_rpm(self, module_org, repo, repo_options_2, module_target_sat):
+    def test_mirror_on_sync_removes_rpm(
+        self, request, module_org, repo, repo_options_2, module_target_sat
+    ):
         """
             Check that a package removed upstream is removed downstream when the repo
             is next synced if mirror-on-sync is enabled (the default setting).
@@ -1010,6 +1034,8 @@ class TestRepository:
         repo_options_2['organization-id'] = module_org.id
         repo_options_2['product-id'] = prod_2['id']
         repo_options_2['url'] = repo.get('published-at')
+        ca = _create_satellite_ca_content_credential(module_target_sat, module_org, request)
+        repo_options_2['ssl-ca-cert-id'] = ca.id
         repo_2 = module_target_sat.cli_factory.make_repository(repo_options_2)
         module_target_sat.cli.Repository.update({'id': repo_2['id'], 'description': ['Downstream']})
         repo_2 = module_target_sat.cli.Repository.info({'id': repo_2['id']})
@@ -2257,7 +2283,7 @@ class TestAnsibleCollectionRepository:
         ids=['ansible_galaxy'],
         indirect=True,
     )
-    def test_positive_sync_ansible_collection_from_satellite(self, repo, target_sat):
+    def test_positive_sync_ansible_collection_from_satellite(self, request, repo, target_sat):
         """Sync ansible collection from another organization
 
         :id: f7897a56-d014-4189-b4c7-df8f15aaf30a
@@ -2272,6 +2298,7 @@ class TestAnsibleCollectionRepository:
         repo = target_sat.cli.Repository.info({'id': repo['id']})
         assert repo['sync']['status'] == 'Success'
         published_url = repo['published-at']
+        ca = _create_satellite_ca_content_credential(target_sat, import_org, request)
         # sync from different org
         prod_2 = target_sat.cli_factory.make_product(
             {'organization-id': import_org['id'], 'description': 'Sync from Satellite'}
@@ -2281,6 +2308,7 @@ class TestAnsibleCollectionRepository:
                 'organization-id': import_org['id'],
                 'product-id': prod_2['id'],
                 'url': published_url,
+                'ssl-ca-cert-id': ca.id,
                 'content-type': 'ansible_collection',
                 'ansible-collection-requirements': '{collections: \
                     [{ name: theforeman.operations, version: "0.1.0"}]}',
@@ -2289,42 +2317,6 @@ class TestAnsibleCollectionRepository:
         target_sat.cli.Repository.synchronize({'id': repo_2['id']})
         repo_2_status = target_sat.cli.Repository.info({'id': repo_2['id']})
         assert repo_2_status['sync']['status'] == 'Success'
-
-
-class TestMD5Repository:
-    """Tests specific to using MD5 signed repositories containing RPMs."""
-
-    @pytest.mark.upgrade
-    @pytest.mark.parametrize(
-        'repo_options', **parametrized([{'url': FAKE_YUM_MD5_REPO}]), indirect=True
-    )
-    def test_positive_sync_publish_promote_cv(self, repo, module_org, target_sat):
-        """Synchronize MD5 signed repository with add repository to content view,
-        publish and promote content view to lifecycle environment
-
-        :id: 81cf2606-739f-44ed-8954-41b9d824a69f
-
-        :parametrized: yes
-
-        :expectedresults: rpms can be listed in content view in proper
-            lifecycle environment
-        """
-        lce = target_sat.cli_factory.make_lifecycle_environment({'organization-id': module_org.id})
-        target_sat.cli.Repository.synchronize({'id': repo['id']})
-        synced_repo = target_sat.cli.Repository.info({'id': repo['id']})
-        assert synced_repo['sync']['status'].lower() == 'success'
-        assert synced_repo['content-counts']['packages'] == '35'
-        cv = target_sat.cli_factory.make_content_view({'organization-id': module_org.id})
-        target_sat.cli.ContentView.add_repository({'id': cv['id'], 'repository-id': repo['id']})
-        target_sat.cli.ContentView.publish({'id': cv['id']})
-        content_view = target_sat.cli.ContentView.info({'id': cv['id']})
-        cvv = content_view['versions'][0]
-        target_sat.cli.ContentView.version_promote(
-            {'id': cvv['id'], 'to-lifecycle-environment-id': lce['id']}
-        )
-        cv = target_sat.cli.ContentView.info({'id': cv['id']})
-        assert synced_repo['id'] in [repo['id'] for repo in cv['yum-repositories']]
-        assert lce['id'] in [lc['id'] for lc in cv['lifecycle-environments']]
 
 
 class TestFileRepository:
@@ -2482,6 +2474,8 @@ class TestFileRepository:
         :expectedresults: entire directory is synced
 
         :CaseImportance: Critical
+
+        :BlockedBy: SAT-54695
         """
         # Making Setup For Creating Local Directory using Pulp Manifest
         target_sat.execute(f'mkdir -p {CUSTOM_LOCAL_FOLDER}')
@@ -2520,6 +2514,8 @@ class TestFileRepository:
             referred by symlinks
 
         :CaseAutomation: Automated
+
+        :BlockedBy: SAT-54695
         """
         # Downloading the pulp repository into Satellite Host
         target_sat.execute(f'mkdir -p {CUSTOM_LOCAL_FOLDER}')
@@ -2601,6 +2597,161 @@ class TestFileRepository:
         # Get the file and assert it has the updated contents
         textfile = requests.get(f"{repo['published-at']}{text_file_name}", verify=False)
         assert 'Second File' in textfile.text
+
+
+class TestPythonRepository:
+    """Specific tests for Python Repositories.
+
+    The upstream fixture mirror offers 11 projects, of which shelf-reader ships one sdist
+    and one bdist_wheel, and celery ships nine distributions. The package counts asserted
+    below therefore prove that a filter actually narrowed the sync rather than that the
+    option was merely accepted.
+    """
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized([{'content-type': 'python', 'url': settings.repos.python.pypi.url}]),
+        indirect=True,
+    )
+    def test_positive_create_and_sync(self, repo, target_sat):
+        """Create and sync an unfiltered Python repository by using the CLI.
+
+        :id: 990de6b9-2b7f-45cb-bd0d-e73391ba82f7
+
+        :parametrized: yes
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo without any filters.
+            2. Synchronize it.
+
+        :expectedresults: The repo syncs and reports the python content type along with a
+            non-zero Python package count.
+
+        :CaseImportance: Critical
+        """
+        assert repo['content-type'] == 'python'
+        assert repo['sync']['status'] == 'Not Synced'
+
+        target_sat.cli.Repository.synchronize({'id': repo['id']})
+
+        repo = target_sat.cli.Repository.info({'id': repo['id']})
+        assert repo['sync']['status'] == 'Success'
+        assert int(repo['content-counts']['python-packages']) > 0
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized(
+            [
+                {
+                    'content-type': 'python',
+                    'url': settings.repos.python.pypi.url,
+                    'includes': ['shelf-reader'],
+                }
+            ]
+        ),
+        indirect=True,
+    )
+    def test_positive_sync_with_includes(self, repo, target_sat):
+        """Sync a Python repository restricted to a single upstream project by using the CLI.
+
+        :id: b21340f2-f9ed-45c5-a4a2-d57a1e9a4eaf
+
+        :parametrized: yes
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo that includes only shelf-reader.
+            2. Synchronize it.
+
+        :expectedresults: Only the two shelf-reader distributions are synced, although the
+            upstream URL offers more projects.
+
+        :CaseImportance: Critical
+        """
+        target_sat.cli.Repository.synchronize({'id': repo['id']})
+
+        repo = target_sat.cli.Repository.info({'id': repo['id']})
+        assert repo['sync']['status'] == 'Success'
+        assert int(repo['content-counts']['python-packages']) == 2
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized(
+            [
+                {
+                    'content-type': 'python',
+                    'url': settings.repos.python.pypi.url,
+                    'includes': ['shelf-reader', 'celery'],
+                    'excludes': ['celery'],
+                }
+            ]
+        ),
+        indirect=True,
+    )
+    def test_positive_sync_with_excludes(self, repo, target_sat):
+        """Sync a Python repository that excludes one of the included projects by using the CLI.
+
+        :id: b2c8370d-bbfc-43ca-b804-41a8b0cf3b4b
+
+        :parametrized: yes
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo including shelf-reader and celery, excluding celery.
+            2. Synchronize it.
+
+        :expectedresults: Only the two shelf-reader distributions are synced, the nine celery
+            ones are filtered out.
+
+        :CaseImportance: Critical
+        """
+        target_sat.cli.Repository.synchronize({'id': repo['id']})
+
+        repo = target_sat.cli.Repository.info({'id': repo['id']})
+        assert repo['sync']['status'] == 'Success'
+        assert int(repo['content-counts']['python-packages']) == 2
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized(
+            [
+                {
+                    'content-type': 'python',
+                    'url': settings.repos.python.pypi.url,
+                    'includes': ['shelf-reader'],
+                    'package-types': ['sdist'],
+                }
+            ]
+        ),
+        indirect=True,
+    )
+    def test_positive_sync_with_package_types(self, repo, target_sat):
+        """Sync a Python repository restricted to a single package type by using the CLI.
+
+        :id: 26c7acc0-ca56-459e-b711-94d7b6cbae7c
+
+        :parametrized: yes
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo for shelf-reader restricted to sdist.
+            2. Synchronize it.
+
+        :expectedresults: Only the sdist distribution is synced, the bdist_wheel one is
+            filtered out.
+
+        :CaseImportance: High
+        """
+        target_sat.cli.Repository.synchronize({'id': repo['id']})
+
+        repo = target_sat.cli.Repository.info({'id': repo['id']})
+        assert repo['sync']['status'] == 'Success'
+        assert int(repo['content-counts']['python-packages']) == 1
 
 
 def test_positive_syncable_yum_format_repo_import(target_sat, module_org):

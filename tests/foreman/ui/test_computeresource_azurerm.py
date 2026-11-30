@@ -143,7 +143,7 @@ def test_positive_end_to_end_azurerm_ft_host_provision(
                     session.host_new.delete(fqdn)
                 wait_for(
                     lambda: (
-                        session.host_new.search(fqdn)[0].get('Name') == 'No Results'
+                        session.host_new.search(fqdn) == []
                         and not azurermclient.find_vms(name=hostname.lower())
                     ),
                     timeout=300,
@@ -208,8 +208,13 @@ def test_positive_azurerm_host_provision_ud(
                     }
                 )
 
-                host_info = session.host_new.get_host_statuses(fqdn)
-                assert 'Pending installation' in host_info['Build']['Status']
+                wait_for(
+                    lambda: (
+                        session.host_new.get_host_statuses(fqdn)['Build']['Status'] == 'Installed'
+                    ),
+                    timeout=600,
+                    delay=30,
+                )
                 host_page = session.host_new.get_details(fqdn, widget_names='overview')
                 assert (
                     host_page['overview']['details']['details']['host_group']

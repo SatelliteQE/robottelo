@@ -74,11 +74,12 @@ from robottelo.host_helpers import (
     ContentHostMixins,
     SatelliteMixins,
 )
-from robottelo.logging import logger
-from robottelo.utils import validate_ssh_pub_key
+from robottelo.logging import collection_logger, logger
+from robottelo.utils import insights_diagnostics, insights_readiness, validate_ssh_pub_key
 from robottelo.utils.datafactory import valid_emails_list
 from robottelo.utils.installer import InstallerCommand
 from robottelo.utils.issue_handlers import is_open
+from robottelo.utils.satellitectl import SatellitectlCommand
 
 POWER_OPERATIONS = {
     VmState.RUNNING: 'running',
@@ -1200,6 +1201,77 @@ class ContentHost(Host, ContentHostMixins):
                 org, None, activation_key.name, satellite, setup_insights=register_insights
             )
 
+    def wait_for_insights_registration(self, satellite):
+        """Wait for hosted Insights without changing the client's registration state.
+
+        A new host can briefly return 404 before its upload is processed. Running
+        ``insights-client --status`` during that window can unregister it locally.
+        IoP uses a different endpoint and is intentionally not polled here.
+
+        To investigate a hosted registration failure, find the host's command
+        result in the Jenkins ``logs/robottelo_gw*.log`` artifact (or
+        ``logs/robottelo.log`` without xdist). The ``Insights registration lookup``
+        lines show HTTP responses or read timeouts and seconds since the probe
+        started. A 403 can also indicate an authorization problem; a successful
+        probe can still be followed by a failed status request.
+
+        On a readiness or hosted client-status failure, the package version and a
+        sanitized client log are saved as ``logs/insights-readiness-*.log`` before
+        host teardown; PRT archives these files. ``--external-logging`` enables
+        host log shipping to Loki, but does not guarantee that the client log is
+        retained there.
+        Avoid rerunning ``--status`` while diagnosing the failure because it can
+        change registration state.
+        """
+        if satellite.iop_enabled:
+            return
+        source = Path(insights_readiness.__file__).read_text()
+        command = (
+            'python_bin=$(command -v /usr/libexec/platform-python || command -v python3 '
+            '|| command -v python) || { echo "Insights readiness check needs Python"; exit 1; }; '
+            f'timeout -k 1s {insights_readiness.TIMEOUT + 1}s "$python_bin" -c '
+            f'{shlex.quote(source)}'
+        )
+        # Broker's Paramiko backend uses seconds; its hussh/ssh2 backends use milliseconds.
+        transport_timeout = insights_readiness.TIMEOUT + 3
+        if self._settings.SSH.BACKEND != 'paramiko':
+            transport_timeout = f'{transport_timeout}s'
+        try:
+            result = self.execute(command, timeout=transport_timeout)
+        except Exception:
+            insights_diagnostics.capture_insights_diagnostics(self, 'Readiness command failed')
+            raise
+        if result.status != 0:
+            diagnostics = insights_diagnostics.capture_insights_diagnostics(self, result.stdout)
+            diagnostic_message = (
+                f'Diagnostics: {diagnostics}' if diagnostics else 'Diagnostics could not be saved'
+            )
+            raise ContentHostError(
+                f'Insights registration readiness check failed on {self.hostname} '
+                f'(exit {result.status}): {result.stdout.strip()}\n{diagnostic_message}'
+            )
+
+    def check_insights_registration(self, satellite):
+        """Wait for hosted registration, then run the client's status command once.
+
+        Status makes a separate request, so it can still see a different response
+        if registration visibility changes after the readiness check.
+        """
+        self.wait_for_insights_registration(satellite)
+        try:
+            result = self.execute('insights-client --status')
+        except Exception:
+            if not satellite.iop_enabled:
+                insights_diagnostics.capture_insights_diagnostics(
+                    self, 'Client status command failed'
+                )
+            raise
+        if result.status != 0 and not satellite.iop_enabled:
+            insights_diagnostics.capture_insights_diagnostics(
+                self, f'Client status exited {result.status}'
+            )
+        return result
+
     def unregister_insights(self):
         """Unregister insights client.
 
@@ -1911,7 +1983,7 @@ class Capsule(ContentHost, CapsuleMixins):
         - installer: /etc/pki/katello/certs/katello-default-ca.crt
         """
 
-        if settings.server.install_method == InstallMethod.FOREMANCTL:
+        if self.install_method == InstallMethod.FOREMANCTL:
             return FOREMANCTL_CA_CERT_PATH
         return INSTALLER_CA_CERT_PATH
 
@@ -2435,9 +2507,7 @@ class Capsule(ContentHost, CapsuleMixins):
         )
         assert result.status == 0, f'Failed to write Podman mirror config: {result.stderr}'
 
-    def install_satellite_foremanctl(
-        self, enable_fapolicyd=False, enable_fips=False, parameters=None
-    ):
+    def install_satellite_foremanctl(self, enable_fapolicyd=False, parameters=None):
         """Install Satellite using satellitectl deploy method.
 
         Handles full installation path including:
@@ -2447,9 +2517,8 @@ class Capsule(ContentHost, CapsuleMixins):
         - Satellite deployment via satellitectl
 
         :param enable_fapolicyd: Enable fapolicyd
-        :param enable_fips: Enable FIPS mode
-        :param parameters: Additional parameters for satellitectl deploy
-        :return: Result of final satellitectl deploy command
+        :param parameters: Additional parameters for foremanctl deploy
+        :return: Result of final foremanctl deploy command
         """
         # Add IPv6 proxy for IPv6 communication
         self.enable_ipv6_dnf_and_rhsm_proxy()
@@ -2477,13 +2546,6 @@ class Capsule(ContentHost, CapsuleMixins):
             assert self.execute('dnf -y install fapolicyd').status == 0
             assert self.execute('systemctl enable --now fapolicyd').status == 0
             assert self.execute('systemctl is-active fapolicyd').status == 0
-        if enable_fips:
-            Broker().execute(
-                workflow='enable-fips',
-                target_vm=self.name,
-            )
-            self.connect()
-            assert self.is_fips_enabled()
 
         # Configure Satellite firewall to open communication
         self.configure_firewall(
@@ -2543,7 +2605,6 @@ class Capsule(ContentHost, CapsuleMixins):
         self,
         installer_method=None,
         enable_fapolicyd=False,
-        enable_fips=False,
         installer_args=None,
         installer_opts=None,
         foremanctl_parameters=None,
@@ -2555,7 +2616,6 @@ class Capsule(ContentHost, CapsuleMixins):
 
         :param installer_method: Override auto-detection (InstallMethod enum or string)
         :param enable_fapolicyd: Enable fapolicyd (foremanctl only)
-        :param enable_fips: Enable FIPS mode (foremanctl only)
         :param installer_args: Arguments for satellite-installer
         :param installer_opts: Options dict for satellite-installer
         :param foremanctl_parameters: Parameters list for foremanctl deploy
@@ -2588,7 +2648,6 @@ class Capsule(ContentHost, CapsuleMixins):
         if method == InstallMethod.FOREMANCTL:
             result = self.install_satellite_foremanctl(
                 enable_fapolicyd=enable_fapolicyd,
-                enable_fips=enable_fips,
                 parameters=foremanctl_parameters,
             )
         else:  # InstallMethod.INSTALLER
@@ -2968,9 +3027,10 @@ class Satellite(Capsule, SatelliteMixins):
                     return frame.function
             return None
 
+        session_name = testname or get_caller()
         try:
             with Session(
-                session_name=testname or get_caller(),
+                session_name=session_name,
                 user=user or settings.server.admin_username,
                 password=password or settings.server.admin_password,
                 url=url,
@@ -2979,12 +3039,19 @@ class Satellite(Capsule, SatelliteMixins):
             ) as ui_session:
                 yield ui_session
         finally:
-            if self.record_property is not None and settings.ui.record_video:
+            if settings.ui.record_video:
                 grid_url = urlsplit(settings.ui.grid_url)
                 video_path = f'/videos/{ui_session.ui_session_id}/{ui_session.ui_session_id}.mp4'
                 video_url = urlunsplit((grid_url.scheme, grid_url.hostname, video_path, '', ''))
-                self.record_property('video_url', video_url)
-                self.record_property('session_id', ui_session.ui_session_id)
+                collection_logger.info(
+                    'UI recording for test %s: %s (session ID: %s)',
+                    session_name or '<unnamed>',
+                    video_url,
+                    ui_session.ui_session_id,
+                )
+                if self.record_property is not None:
+                    self.record_property('video_url', video_url)
+                    self.record_property('session_id', ui_session.ui_session_id)
 
     @property
     def satellite(self):
@@ -3317,22 +3384,18 @@ class Satellite(Capsule, SatelliteMixins):
             result = rhel_contenthost.execute(f'subscription-manager repos --enable {repo_label}')
             assert result.status == 0, f'Failed to enable repository {repo_label}: {result.stderr}'
 
-    def enroll_ad_and_configure_external_auth(self, ad_data):
+    def enroll_ad_and_configure_external_auth(self, ad_data, enable_api=False):
         """Enroll Satellite Server to an AD Server.
 
         :param ad_data: Callable method that returns AD server details
         :type ad_data: Callable
+        :param bool enable_api: Enable Kerberos authentication for the API and Hammer.
         :return: New Satellite hostname if hostname changed, otherwise None
         """
         ad_data = ad_data()
-        version_dependent = (
-            'ipa-python-compat'
-            if int(self.satellite.version.split('.')[1]) < 13
-            else 'oddjob oddjob-mkhomedir'
-        )
         packages = (
-            f'sssd adcli realmd krb5-workstation samba-common-tools '
-            f'gssproxy nfs-utils ipa-client {version_dependent}'
+            'sssd adcli realmd krb5-workstation samba-common-tools '
+            'gssproxy nfs-utils ipa-client oddjob oddjob-mkhomedir'
         )
         realm = ad_data.realm
         workgroup = ad_data.workgroup
@@ -3466,18 +3529,13 @@ class Satellite(Capsule, SatelliteMixins):
                 timeout='30m',
             )
 
-        # enable the foreman-ipa-authentication feature
-        result = self.install(InstallerCommand('foreman-ipa-authentication true'))
-        assert result.status == 0
-
-        # unset GssapiLocalName (BZ#1787630)
-        assert (
-            self.execute(
-                'sed -i -e "s/GssapiLocalName.*On/GssapiLocalName Off/g" '
-                '/etc/httpd/conf.d/05-foreman-ssl.d/auth_gssapi.conf'
-            ).status
-            == 0
+        # Enable Kerberos authentication in Satellite.
+        command = SatellitectlCommand(
+            'deploy', external_authentication='ipa_with_api' if enable_api else 'ipa'
         )
+        result = self.execute(command.get_command(), timeout=0)
+        assert result.status == 0, 'Failed to enable IPA authentication.'
+
         assert self.execute('systemctl restart gssproxy.service').status == 0
         assert self.execute('systemctl enable gssproxy.service').status == 0
 
@@ -3793,8 +3851,11 @@ class IPAHost(Host):
         self.execute(f'ipa service-del HTTP/{self.satellite.hostname}')
         self.execute(f'ipa host-del {self.satellite.hostname}')
 
-    def enroll_idm_and_configure_external_auth(self):
-        """Enroll the Satellite Server to an IDM Server."""
+    def enroll_idm_and_configure_external_auth(self, enable_api=False):
+        """Enroll the Satellite Server to an IDM Server.
+
+        :param bool enable_api: Enable Kerberos authentication for the API and Hammer.
+        """
         result = self.satellite.execute(
             'yum -y --disableplugin=foreman-protector install ipa-client ipa-admintools'
         )
@@ -3837,15 +3898,12 @@ class IPAHost(Host):
             # restart sssd
             assert self.execute('systemctl restart sssd.service').status == 0
 
-        if self.satellite.install_method == InstallMethod.FOREMANCTL:
-            result = self.satellite.execute('foremanctl deploy --external-authentication ipa')
-            assert result.status == 0, (
-                f'Failed to enable IPA authentication: {result.stdout}\n{result.stderr}'
-            )
-        else:
-            result = self.satellite.install(InstallerCommand('foreman-ipa-authentication true'))
-            assert result.status == 0, 'Installer failed to enable IPA authentication.'
-            self.satellite.cli.Service.restart()
+        command = SatellitectlCommand(
+            'deploy', external_authentication='ipa_with_api' if enable_api else 'ipa'
+        )
+        result = self.satellite.execute(command.get_command(), timeout=0)
+        assert result.status == 0, 'Failed to enable IPA authentication.'
+        self.satellite.cli.Service.restart()
 
     def _kinit_admin(self):
         result = self.execute(f'echo {self.ldap_user_passwd} | kinit admin')

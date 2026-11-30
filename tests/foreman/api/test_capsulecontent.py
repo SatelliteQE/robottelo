@@ -43,7 +43,13 @@ from robottelo.constants import (
     RPM_TO_UPLOAD,
     DataFile,
 )
-from robottelo.constants.repos import ANSIBLE_GALAXY, CUSTOM_FILE_REPO, RHEL10_BASEOS_MLDSA
+from robottelo.constants.repos import (
+    ANSIBLE_GALAXY,
+    CUSTOM_FILE_REPO,
+    PULP_FIXTURE_ROOT,
+    PULP_SUBPATHS_COMBINED,
+    RHEL10_BASEOS_MLDSA,
+)
 from robottelo.content_info import (
     get_repo_files_by_url,
     get_repomd,
@@ -122,6 +128,64 @@ def module_autosync_setting(request, module_target_sat, module_capsule_configure
     yield
     setting_entity.value = original_autosync
     setting_entity.update({'value'})
+
+
+@pytest.fixture(scope='module')
+def module_capsule_podman_contenthost(
+    module_podman_contenthost,
+    module_capsule_configured,
+    smart_proxy_module_org,
+    module_target_sat,
+):
+    """Podman content host registered to a Capsule with registry certs configured.
+
+    The fixture assigns the test organization to both Capsule smart proxies, syncs the
+    org Library environment to the Capsule content source, creates an activation key
+    for that environment, and registers the content host to the Capsule using global
+    registration with container registry certificate setup enabled.
+    """
+
+    # Assign the newly deployed Capsule proxies to the org used for registration.
+    capsule_proxy_ids = {
+        module_capsule_configured.nailgun_smart_proxy.id,
+        module_capsule_configured.nailgun_content_smart_proxy.id,
+    }
+    for smart_proxy_id in capsule_proxy_ids:
+        smart_proxy = module_target_sat.api.SmartProxy(id=smart_proxy_id).read()
+        if smart_proxy_module_org.id not in [org.id for org in smart_proxy.organization]:
+            smart_proxy.organization.append(smart_proxy_module_org)
+            smart_proxy.update(['organization'])
+    # Add and sync the org Library lifecycle environment to the Capsule content source.
+    # Otherwise global registration fails because the selected content source has not
+    # synced the lifecycle environment assigned by the activation key.
+    if smart_proxy_module_org.library.id not in [
+        lce['id'] for lce in module_capsule_configured.nailgun_capsule.lifecycle_environments
+    ]:
+        module_capsule_configured.nailgun_capsule.content_add_lifecycle_environment(
+            data={'environment_id': smart_proxy_module_org.library.id}
+        )
+    sync_status = module_capsule_configured.nailgun_capsule.content_sync(timeout='60m')
+    assert sync_status['result'] == 'success', 'Capsule content sync failed'
+
+    # Create an activation key in the same org used for Capsule registration.
+    cvenv_id = module_target_sat.api_factory.get_cvenv_id(
+        smart_proxy_module_org.default_content_view,
+        smart_proxy_module_org.library,
+    )
+    ak = module_target_sat.api.ActivationKey(
+        content_view_environment_ids=[cvenv_id],
+        organization=smart_proxy_module_org,
+    ).create()
+
+    result = module_podman_contenthost.register(
+        smart_proxy_module_org,
+        None,
+        ak.name,
+        module_capsule_configured,
+        setup_container_certs=True,
+    )
+    assert result.status == 0, f'Failed to register host to Capsule: {result.stderr}'
+    return module_podman_contenthost
 
 
 @pytest.mark.run_in_one_thread
@@ -1740,6 +1804,9 @@ class TestCapsuleContentManagement:
             'file': {'file'},
             'docker': {'docker_tag', 'docker_manifest', 'docker_manifest_list'},
             'ansible_collection': {'ansible_collection'},
+            # Inactive until a PythonRepository is added to the parametrization above, which
+            # is not possible while Satellite does not enable the python content type.
+            'python': {'python_package'},
         }
 
         repos_collection.setup_content(function_org.id, function_lce.id)
@@ -1817,6 +1884,31 @@ class TestCapsuleContentManagement:
             assert all(
                 [repo.content_counts.get(key) == cnt['counts'].get(key) for key in common_keys]
             )
+
+    @pytest.mark.stubbed
+    @pytest.mark.e2e
+    @pytest.mark.rhel_ver_match([settings.content_host.default_rhel_version])
+    def test_positive_sync_consume_python_content_to_capsule(
+        self, target_sat, module_capsule_configured, module_org, module_lce, rhel_contenthost
+    ):
+        """Publish Python content to a Capsule and verify sync.
+
+        :id: f29c8f4d-b1a5-4c2e-9e3f-7b2d1a9c5e6f
+
+        :steps:
+            1. Create and sync a Python repository on the Satellite.
+            2. Add it to a content view, publish and promote to a Capsule lifecycle
+               environment.
+            3. Sync the Capsule and verify the python_package content type and counts.
+            4. Register a host to the Capsule and install a Python package from the Capsule.
+
+        :expectedresults: Python packages are published to the Capsule and counts match
+            the Satellite after sync.
+
+        :BlockedBy: SAT-36514
+        """
+        # TODO: cannot be implemented while Satellite does not enable the python content
+        # type, so no Capsule can carry Python content to test against.
 
     @pytest.mark.order(1)
     def test_positive_content_counts_blank_update(
@@ -2392,41 +2484,69 @@ class TestPodman:
 
     :CaseComponent: Repositories
 
-    :team: Artemis
+    :team: Phoenix
     """
+
+    @pytest.mark.skip_if_not_set('capsule')
+    def test_positive_capsule_token_request_without_account(self, module_capsule_configured):
+        """Ensure Capsule token requests succeed when the client omits ``account``.
+
+        :id: e55907e2-aa2d-49b5-a787-b7cb350761b7
+
+        :steps:
+            1. Request a Capsule registry token with Basic authentication and service/scope
+               parameters, omitting the non-standard account parameter.
+
+        :expectedresults:
+            1. Capsule responds with HTTP 200 and a token.
+
+        :verifies: SAT-50418
+        """
+        response = requests.get(
+            f'{module_capsule_configured.url}/v2/token',
+            auth=(settings.server.admin_username, settings.server.admin_password),
+            params={
+                'service': module_capsule_configured.hostname,
+                'scope': 'repository:registry:pull,push',
+            },
+            verify=settings.server.verify_ca,
+            timeout=30,
+        )
+        assert response.status_code == 200, response.text
+        assert response.headers.get('Docker-Distribution-Api-Version') == 'registry/2.0'
+        assert response.json().get('token'), 'Capsule token endpoint returned no token'
 
     def test_negative_podman_capsule_push(
         self,
-        module_target_sat,
-        module_product,
-        module_org,
-        module_lce,
         module_capsule_configured,
+        module_capsule_podman_contenthost,
     ):
-        """Attempt to push a Podman image to a Capsule/Smart Proxy
+        """Attempt to push a Podman image from a content host to a Capsule/Smart Proxy
 
         :id: 310f629a-837a-4457-980e-d2f4345b495e
 
         :steps:
-            1. Using podman, pull an image from the fedoraproject registry.
-            2. Attempt to push this image to a Capsule/Smart Proxy
+            1. On a content host, use podman to pull an image from the fedoraproject registry.
+            2. Attempt to push this image from the content host to a Capsule/Smart Proxy.
 
         :expectedresults: Podman containers cannot be pushed to a Capsule/Smart Proxy and an appropriate
             error is returned when attempting to do so.
 
         :CaseImportance: High
+
+        :BlockedBy: SAT-53513
         """
-        module_capsule_configured.ensure_podman_installed(enable_ipv6_proxy=True)
         IMAGE_NAME_TAG = 'fedora:latest'
-        image_pull = module_capsule_configured.execute(
+        image_pull = module_capsule_podman_contenthost.execute(
             f'podman pull registry.fedoraproject.org/{IMAGE_NAME_TAG}'
         )
         assert image_pull.status == 0
         large_image_id = image_pull.stdout.strip()
         assert large_image_id
-        result = module_capsule_configured.execute(
+        result = module_capsule_podman_contenthost.execute(
             f'podman push --creds {settings.server.admin_username}:{settings.server.admin_password} {large_image_id} {module_capsule_configured.hostname}/{IMAGE_NAME_TAG}'
         )
+        assert result.status != 0
         assert 'Pushing content is unsupported' in result.stderr
 
     def test_negative_login_without_pass(
@@ -2460,6 +2580,70 @@ class TestPodman:
         assert res.status == 0  # expect cmd succeeded
         assert 'login succeeded' not in res.stdout.lower()
         assert 'invalid username/password' in res.stdout.lower()
+
+
+@pytest.mark.network_sensitive
+@pytest.mark.skip_if_not_set('capsule')
+@pytest.mark.parametrize('content_type', ['file', 'yum'])
+def test_positive_capsule_acs_crud(module_target_sat, module_capsule_configured, content_type):
+    """Create, read, update, refresh and delete a custom ACS on an external Capsule.
+
+    :id: cbd7c23d-6694-4e4a-9120-1879eff15aea
+
+    :parametrized: yes
+
+    :setup:
+        1. An external Capsule registered to Satellite, including an existing n-minus Capsule.
+
+    :steps:
+        1. Create a custom file or yum ACS assigned to the external Capsule's content proxy.
+        2. Read the ACS and verify its name, content type and Capsule assignment.
+        3. Update its name and description and verify the changes.
+        4. Refresh the ACS and verify the task and recorded refresh succeed.
+        5. Delete the ACS and verify it can no longer be read.
+
+    :expectedresults:
+        1. The ACS is created and associated only with the external Capsule.
+        2. Updated values are persisted.
+        3. Refresh succeeds on the Capsule.
+        4. The deleted ACS returns HTTP 404.
+    """
+    content_proxy = module_capsule_configured.nailgun_content_smart_proxy
+    params = {
+        'name': gen_string('alpha'),
+        'alternate_content_source_type': 'custom',
+        'content_type': content_type,
+        'smart_proxy_ids': [content_proxy.id],
+        'base_url': PULP_FIXTURE_ROOT,
+        'subpaths': PULP_SUBPATHS_COMBINED[content_type],
+        'verify_ssl': False,
+    }
+    if not module_capsule_configured.network_type.has_ipv4:
+        content_proxy.http_proxy = module_target_sat.enable_satellite_http_proxy()
+        content_proxy.update(['http_proxy'])
+        params['use_http_proxies'] = True
+
+    acs = module_target_sat.api.AlternateContentSource(**params).create()
+    try:
+        created = acs.read()
+        assert created.name == acs.name
+        assert created.content_type == content_type
+        assert [proxy.id for proxy in created.smart_proxies] == [content_proxy.id]
+
+        acs.name = gen_string('alpha')
+        acs.description = gen_string('alpha')
+        acs.update(['name', 'description'])
+        updated = acs.read()
+        assert (updated.name, updated.description) == (acs.name, acs.description)
+
+        assert acs.refresh()['result'] == 'success', 'Capsule ACS refresh failed.'
+        assert acs.read().last_refresh['result'] == 'success'
+    finally:
+        acs.delete()
+
+    with pytest.raises(HTTPError) as exc:
+        acs.read()
+    assert exc.value.response.status_code == 404
 
 
 @pytest.mark.pqc

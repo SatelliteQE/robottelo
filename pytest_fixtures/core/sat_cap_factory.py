@@ -353,13 +353,17 @@ def module_lb_capsules(module_target_sat, retry_limit=3, delay=300, **broker_arg
 @pytest.fixture(scope='module')
 def module_capsule_configured_ansible(module_capsule_configured):
     """Configure the capsule instance with Ansible feature enabled"""
-    result = module_capsule_configured.install(
-        cmd_args=[
-            'enable-foreman-proxy-plugin-ansible',
-        ]
+    result = module_capsule_configured.execute(
+        'foremanctl deploy-proxy --add-feature ansible', timeout='10m'
     )
-    assert result.status == 0, 'Installer failed to enable ansible plugin.'
+    assert result.status == 0, f'Failed to enable Ansible on Capsule: {result.stderr}'
     return module_capsule_configured
+
+
+@pytest.fixture(scope='module')
+def enable_api(request):
+    """Whether to enable Kerberos authentication for the API and Hammer."""
+    return getattr(request, 'param', False)
 
 
 @pytest.fixture(scope='module', params=['IDM', 'AD'])
@@ -367,18 +371,21 @@ def parametrized_enrolled_sat(
     request,
     satellite_factory,
     ad_data,
+    enable_api,
 ):
-    """Yields a Satellite enrolled into [IDM, AD] as parameter."""
+    """Yield an IDM/AD-enrolled Satellite, optionally enabling API authentication."""
     new_sat = satellite_factory()
     new_sat.enable_satellite_ipv6_http_proxy()
     ipa_host = IPAHost(new_sat)
     new_sat.register_to_cdn()
     if 'IDM' in request.param:
-        ipa_host.enroll_idm_and_configure_external_auth()
+        ipa_host.enroll_idm_and_configure_external_auth(enable_api=enable_api)
         yield new_sat
         ipa_host.disenroll_idm()
     else:
-        shortened_hostname = new_sat.enroll_ad_and_configure_external_auth(ad_data)
+        shortened_hostname = new_sat.enroll_ad_and_configure_external_auth(
+            ad_data, enable_api=enable_api
+        )
         if shortened_hostname is not None:
             new_sat.shortened_hostname = shortened_hostname
         yield new_sat
