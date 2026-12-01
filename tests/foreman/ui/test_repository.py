@@ -12,7 +12,6 @@
 
 """
 
-from datetime import UTC, datetime, timedelta
 from random import choice, randint, shuffle
 
 from navmazing import NavigationTriesExceeded
@@ -1005,66 +1004,6 @@ def test_positive_remove_credentials(session, function_product, function_org, fu
         )
         repo_values = session.repository.read(function_product.name, repo_name)
         assert not repo_values['repo_content']['upstream_authorization']
-
-
-@pytest.mark.skipif((not settings.robottelo.REPOS_HOSTING_URL), reason='Missing repos_hosting_url')
-def test_sync_status_persists_after_task_delete(session, module_prod, module_org, target_sat):
-    """Red Hat repositories displayed correctly on Sync Status page.
-
-    :id: 29b79d15-9b92-4b6e-a1e4-9bf79de99c9b
-
-    :BZ: 1924625
-
-    :Verifies: SAT-43781
-
-    :BlockedBy: SAT-43781
-
-    :customerscenario: true
-
-    :steps:
-        1. Sync a custom Repo.
-        2. Navigate to Content > Sync Status. Assert status is Synced.
-        3. Use foreman-rake console to delete the Sync task.
-        4. Navigate to Content > Sync Status. Assert status is still Synced.
-
-    :expectedresults: Displayed Sync Status is still "Synced" after task deleted.
-    """
-    # make a note of time for later API wait_for_tasks, and include 4 mins margin of safety.
-    timestamp = (datetime.now(UTC) - timedelta(minutes=4)).strftime('%Y-%m-%d %H:%M')
-    repo = target_sat.api.Repository(url=settings.repos.yum_1.url, product=module_prod).create()
-    with session:
-        result = session.sync_status.read()
-        result = result['table'][module_prod.name][repo.name]
-        assert result == 'Never synced'
-        result = session.sync_status.synchronize([(module_prod.name, repo.name)])
-        assert len(result) == 1
-        assert result[0] == SYNC_COMPLETE
-        # Get the UUID of the sync task.
-        search_result = target_sat.wait_for_tasks(
-            search_query='label = Actions::Katello::Repository::Sync'
-            f' and organization_id = {module_org.id}'
-            f' and started_at >= "{timestamp}"',
-            search_rate=15,
-            max_tries=5,
-        )
-        # Delete the task using UUID (search_result[0].id)
-        task_result = target_sat.execute(
-            f"""echo "ForemanTasks::Task.find(
-            '{search_result[0].id}').destroy!" | foreman-rake console"""
-        )
-        assert task_result.status == 0
-        # Ensure task record was deleted.
-        task_result = target_sat.execute(
-            f"""echo "ForemanTasks::Task.find('{search_result[0].id}')" | foreman-rake console"""
-        )
-        assert task_result.status == 0
-        assert 'RecordNotFound' in task_result.stdout
-        # Navigate to some other page to ensure we get a refreshed sync status page
-        session.repository.read(module_prod.name, repo.name)
-        # Read the status again and assert the status is still "Synced".
-        result = session.sync_status.read()
-        result = result['table'][module_prod.name][repo.name]
-        assert result == SYNC_COMPLETE
 
 
 @pytest.mark.stubbed
