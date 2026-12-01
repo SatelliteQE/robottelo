@@ -163,6 +163,7 @@ def test_positive_gce_provision_end_to_end(
 
     name = f'test{gen_string("alpha", 4).lower()}'
     hostname = f'{name}.{gce_domain.name}'
+    sat_gce.provisioning_ssh_jump_host()
 
     @request.addfinalizer
     def _finalize():

@@ -6,6 +6,8 @@ from pathlib import PurePath
 import random
 import re
 import shlex
+from tempfile import mkstemp
+from textwrap import dedent
 from urllib.parse import urljoin
 from urllib.request import urlopen
 
@@ -484,6 +486,39 @@ class SystemInfo:
 
 class ProvisioningSetup:
     """Provisioning tests setup helper methods"""
+
+    def provisioning_ssh_jump_host(self):
+        """Install the rocket-bastion SSH configuration and key for finish provisioning."""
+        file_path = settings.provisioning.ssh_jump_host.ssh_key_file_path
+        _, ssh_key_file = mkstemp()
+        with open(ssh_key_file, 'w') as f:
+            f.write(settings.provisioning.ssh_jump_host.private_key)
+        self.put(ssh_key_file, settings.provisioning.ssh_jump_host.ssh_key_file_path)
+        self.execute(f'chown foreman:foreman {file_path} && chmod 600 {file_path}')
+
+        # Inject the ssh config
+        ssh_config = dedent(f'''\
+            Host rocket-bastion-jump-host
+                HostName {settings.provisioning.ssh_jump_host.hostname}
+                User {settings.provisioning.ssh_jump_host.username}
+                IdentityFile {file_path}
+                IdentitiesOnly yes
+                ProxyJump none
+                StrictHostKeyChecking accept-new
+
+            Host *
+                ProxyJump rocket-bastion-jump-host
+        ''')
+        # Write SSH configuration locally
+        _, ssh_config_file = mkstemp(suffix='.conf')
+
+        with open(ssh_config_file, 'w') as f:
+            f.write(ssh_config)
+
+        # Copy SSH configuration to Satellite
+        remote_config_path = '/etc/ssh/ssh_config.d/40-redhat.conf'
+        self.put(ssh_config_file, remote_config_path)
+        self.execute(f'chmod 644 {remote_config_path}')
 
     def configure_libvirt_cr(self, server_fqdn=settings.libvirt.libvirt_hostname):
         """Configures Libvirt ComputeResource to communicate with Satellite
