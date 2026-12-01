@@ -38,6 +38,7 @@ FAM_TEST_PLAYBOOKS_MINIMAL = ['bookmark', 'redhat_manifest', 'repository', 'scap
 FAM_TEST_PLAYBOOKS_OTHER = sorted(set(FAM_TEST_PLAYBOOKS) - set(FAM_TEST_PLAYBOOKS_MINIMAL))
 
 FAM_FLAKY_TESTS = {
+    # SAT-31818: Metadata generate task from repo create blocks CV creation
     'content_export_version': 'Pending tasks detected in repositories of this content view.'
 }
 
