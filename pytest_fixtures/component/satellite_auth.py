@@ -13,7 +13,7 @@ from robottelo.constants import (
     LDAP_ATTR,
     LDAP_SERVER_TYPE,
 )
-from robottelo.hosts import IPAHost, RHBKHost, RHSSOHost
+from robottelo.hosts import IPAHost, RHBKHost
 from robottelo.logging import logger
 from robottelo.utils.datafactory import gen_string
 
@@ -23,11 +23,8 @@ LOGGEDOUT = 'Logged out.'
 @pytest.fixture(scope='module')
 def default_sso_host(request, module_target_sat):
     """Returns default sso host"""
-    if hasattr(request, 'param') and request.param:
-        logger.info("Using RHBK host for SSO")
-        return RHBKHost(module_target_sat)
-    logger.info("Using RHSSO host for SSO")
-    return RHSSOHost(module_target_sat)
+    logger.info("Using RHBK host for SSO")
+    return RHBKHost(module_target_sat)
 
 
 @pytest.fixture(scope='module')
@@ -293,14 +290,9 @@ def auth_data(request, ad_data, ipa_data):
 @pytest.fixture(scope='module')
 def enroll_configure_rhsso_external_auth(request, module_target_sat):
     """Enroll the Satellite6 Server to an RHSSO Server."""
-    if hasattr(request, 'param') and request.param:
-        uri = f'https://{settings.rhbk.host_name}:{settings.rhbk.host_port}'
-        password = settings.rhbk.rhbk_password
-        realm = settings.rhbk.realm
-    else:
-        uri = f'https://{settings.rhsso.host_name}:443'
-        password = settings.rhsso.rhsso_password
-        realm = settings.rhsso.realm
+    uri = f'https://{settings.rhbk.host_name}:{settings.rhbk.host_port}'
+    password = settings.rhbk.rhbk_password
+    realm = settings.rhbk.realm
     if settings.robottelo.rhel_source == "ga":
         module_target_sat.register_to_cdn()
     # keycloak-httpd-client-install needs lxml but it's not an rpm dependency + is not documented
@@ -383,12 +375,8 @@ def configure_realm(module_target_sat, default_ipa_host):
 @pytest.fixture(scope="module")
 def rhsso_setting_setup(request, module_target_sat):
     """Update the RHSSO setting and revert it in cleanup"""
-    if hasattr(request, 'param') and request.param:
-        uri = f'{settings.rhbk.host_url}'
-        realm = settings.rhbk.realm
-    else:
-        uri = settings.rhsso.host_url
-        realm = settings.rhsso.realm
+    uri = f'{settings.rhbk.host_url}'
+    realm = settings.rhbk.realm
     rhhso_settings = {
         'authorize_login_delegation': True,
         'authorize_login_delegation_auth_source_user_autocreate': 'External',

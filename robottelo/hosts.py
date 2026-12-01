@@ -49,7 +49,6 @@ from robottelo.constants import (
     FOREMANCTL_CA_CERT_PATH,
     HAMMER_CONFIG,
     INSTALLER_CA_CERT_PATH,
-    KEY_CLOAK_CLI,
     RHBK_CLI,
     RHSSO_NEW_GROUP,
     RHSSO_NEW_USER,
@@ -3807,21 +3806,6 @@ class RHBKHost(SSOHost):
         self.password = settings.rhbk.rhbk_password
         self.kcadm = RHBK_CLI
         kwargs['hostname'] = kwargs.get('hostname', settings.rhbk.host_name)
-        super().__init__(sat_obj, **kwargs)
-
-
-class RHSSOHost(SSOHost):
-    """Class for RHSSO functions and setup"""
-
-    def __init__(self, sat_obj, **kwargs):
-        self.uri = settings.rhsso.host_url
-        self.host_name = settings.rhsso.host_name
-        self.host_port = 443
-        self.realm = settings.rhsso.realm
-        self.user = settings.rhsso.rhsso_user
-        self.password = settings.rhsso.rhsso_password
-        self.kcadm = KEY_CLOAK_CLI
-        kwargs['hostname'] = kwargs.get('hostname', settings.rhsso.host_name)
         super().__init__(sat_obj, **kwargs)
 
 

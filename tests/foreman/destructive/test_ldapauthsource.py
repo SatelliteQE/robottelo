@@ -44,12 +44,6 @@ def rh_sso_hammer_auth_setup(module_target_sat, default_sso_host, request):
 
 
 @pytest.mark.pit_server
-@pytest.mark.parametrize(
-    ('default_sso_host', 'rhsso_setting_setup', 'enroll_configure_rhsso_external_auth'),
-    [(True, True, True), (False, False, False)],
-    ids=['RHBK', 'RHSSO'],
-    indirect=True,
-)
 def test_rhsso_login_using_hammer(
     module_target_sat,
     enable_external_auth_rhsso,
@@ -67,12 +61,8 @@ def test_rhsso_login_using_hammer(
 
     :CaseImportance: High
     """
-    if type(default_sso_host) is RHBKHost:
-        user = settings.rhbk.rhbk_user
-        password = settings.rhbk.rhbk_password
-    else:
-        user = settings.rhsso.rhsso_user
-        password = settings.rhsso.rhsso_password
+    user = settings.rhbk.rhbk_user
+    password = settings.rhbk.rhbk_password
 
     result = module_target_sat.cli.AuthLogin.oauth(
         {
@@ -113,15 +103,15 @@ def test_rhsso_timeout_using_hammer(
         {
             'oidc-token-endpoint': default_sso_host.oidc_token_endpoint,
             'oidc-client-id': default_sso_host.get_oidc_client_id(),
-            'username': settings.rhsso.rhsso_user,
-            'password': settings.rhsso.rhsso_password,
+            'username': settings.rhbk.rhbk_user,
+            'password': settings.rhbk.rhbk_password,
         }
     )
-    assert f"Successfully logged in as '{settings.rhsso.rhsso_user}'." == result[0]['message']
+    assert f"Successfully logged in as '{settings.rhbk.rhbk_user}'." == result[0]['message']
     sleep(70)
     with pytest.raises(CLIReturnCodeError) as error:
         module_target_sat.cli.Task.with_user(
-            username=settings.rhsso.rhsso_user, password=settings.rhsso.rhsso_password
+            username=settings.rhbk.rhbk_user, password=settings.rhbk.rhbk_password
         ).list()
     assert 'Unable to authenticate user sat_admin' in error.value.message
 
@@ -145,11 +135,11 @@ def test_rhsso_two_factor_login_using_hammer(
     """
     with module_target_sat.ui_session(login=False) as rhsso_session:
         two_factor_code = rhsso_session.rhsso_login.get_two_factor_login_code(
-            {'username': settings.rhsso.rhsso_user, 'password': settings.rhsso.rhsso_password},
+            {'username': settings.rhbk.rhbk_user, 'password': settings.rhbk.rhbk_password},
             default_sso_host.get_two_factor_token_rh_sso_url(),
         )
     # to workaround SAT-25654, fake tty using 'ssh -tt'
     result = module_target_sat.execute(
         f"KEYPATH=/root/$RANDOM; ssh-keygen -f $KEYPATH -N ''; cat $KEYPATH.pub >> /root/.ssh/authorized_keys; ssh -tt -i $KEYPATH -o StrictHostKeyChecking=accept-new root@localhost 'echo '{two_factor_code['code']}' | hammer auth login oauth --oidc-token-endpoint {default_sso_host.oidc_token_endpoint} --oidc-authorization-endpoint {default_sso_host.oidc_authorization_endpoint} --oidc-client-id {default_sso_host.get_oidc_client_id()} --oidc-redirect-uri 'urn:ietf:wg:oauth:2.0:oob' --two-factor'"
     )
-    assert f"Successfully logged in as '{settings.rhsso.rhsso_user}'." in result.stdout
+    assert f"Successfully logged in as '{settings.rhbk.rhbk_user}'." in result.stdout
