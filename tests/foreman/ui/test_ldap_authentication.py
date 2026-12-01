@@ -69,11 +69,11 @@ def groups_teardown(target_sat):
 
 
 @pytest.fixture
-def rhsso_groups_teardown(default_sso_host):
-    """Teardown the rhsso groups"""
+def sso_groups_teardown(default_sso_host):
+    """Teardown the sso groups"""
     yield
     for group_name in ('sat_users', 'sat_admins'):
-        default_sso_host.delete_rhsso_group(group_name)
+        default_sso_host.delete_sso_group(group_name)
 
 
 @pytest.fixture
@@ -964,7 +964,7 @@ def test_onthefly_functionality(session, ldap_auth_source, ldap_tear_down, targe
 
 @pytest.mark.stubbed
 def test_login_logout_using_cac_card():
-    """Verify Satellite Integration with RHSSO Server Login, Logout using CAC Card from Satellite UI
+    """Verify Satellite Integration with RHBK SSO Server Login, Logout using CAC Card from Satellite UI
 
     :id: e79385ac-f679-11ea-b961-d46d6dd3b5b2
 
@@ -975,7 +975,7 @@ def test_login_logout_using_cac_card():
     :BlockedBy: SAT-33225
 
     :steps:
-        1. configure the Satellite with RH-SSO instance
+        1. configure the Satellite with RHBK SSO instance
         2. configure the firefox to use the CAC card cert, insert the CAC card
         3. open the satellite url from firefox browser, authenticate using CAC card
 
@@ -985,7 +985,7 @@ def test_login_logout_using_cac_card():
 
 @pytest.mark.stubbed
 def test_timeout_and_cac_card_ejection():
-    """Verify CAC card ejection and timeout with Satellite integrated with RHSSO
+    """Verify CAC card ejection and timeout with Satellite integrated with RHBK SSO
 
     :id: 8de96d2a-f67c-11ea-8a63-d46d6dd3b5b2
 
@@ -996,7 +996,7 @@ def test_timeout_and_cac_card_ejection():
     :BlockedBy: SAT-33225
 
     :steps:
-        1. configure the Satellite with RH-SSO instance
+        1. configure the Satellite with RHBK SSO instance
         2. configure the firefox to use the CAC card cert, insert the CAC card
         3. open the satellite url from firefox browser, authenticate using CAC card
         4. setup the timeout setting in satellite
