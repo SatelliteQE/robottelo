@@ -83,7 +83,7 @@ def test_productmd():
 def test_pyotp():
     import pyotp
 
-    fake_secret = 'JBSWY3DPEHPK3PXP'  # notsecret
+    fake_secret = pyotp.random_base32()
     totp = pyotp.TOTP(fake_secret)
     assert totp.now()
 
