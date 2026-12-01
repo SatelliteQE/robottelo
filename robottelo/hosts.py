@@ -49,12 +49,11 @@ from robottelo.constants import (
     FOREMANCTL_CA_CERT_PATH,
     HAMMER_CONFIG,
     INSTALLER_CA_CERT_PATH,
-    KEY_CLOAK_CLI,
     RHBK_CLI,
-    RHSSO_NEW_GROUP,
-    RHSSO_NEW_USER,
-    RHSSO_RESET_PASSWORD,
-    RHSSO_USER_UPDATE,
+    RHBK_NEW_GROUP,
+    RHBK_NEW_USER,
+    RHBK_RESET_PASSWORD,
+    RHBK_USER_UPDATE,
     SATELLITE_VERSION,
 )
 from robottelo.enums import InstallMethod, NetworkType
@@ -3677,7 +3676,7 @@ class SSOHost(Host):
         return query_group[0]
 
     def upload_sso_entity(self, json_content, entity_name):
-        """Helper method to upload the RHSSO entity file on RHSSO Server.
+        """Helper method to upload the SSO entity file on SSO Server.
         Overwrites already existing file with the same name.
         """
         with open(entity_name, "w") as file:
@@ -3690,17 +3689,17 @@ class SSOHost(Host):
         self.session.sftp_write(entity_name)
 
     def create_mapper(self, json_content, client_id):
-        """Helper method to create the RH-SSO Client Mapper"""
+        """Helper method to create the SSO Client Mapper"""
         self.upload_sso_entity(json_content, "mapper_file")
         self.execute(
             f'{self.kcadm} create clients/{client_id}/protocol-mappers/models -r '
             f'{self.realm} -f {"mapper_file"}'
         )
 
-    def create_new_sso_user(self, username=None):
-        """create new user in RHSSO instance and set the password"""
-        update_data_user = Box(RHSSO_NEW_USER)
-        update_data_pass = Box(RHSSO_RESET_PASSWORD)
+    def create_new_rhbk_user(self, username=None):
+        """create new user in RHBK instance and set the password"""
+        update_data_user = Box(RHBK_NEW_USER)
+        update_data_pass = Box(RHBK_RESET_PASSWORD)
         if not username:
             username = gen_string('alphanumeric')
         update_data_user.username = username
@@ -3716,8 +3715,8 @@ class SSOHost(Host):
         )
         return update_data_user
 
-    def update_sso_user(self, username, group_name=None):
-        update_data_user = Box(RHSSO_USER_UPDATE)
+    def update_rhbk_user(self, username, group_name=None):
+        update_data_user = Box(RHBK_USER_UPDATE)
         user_details = self.get_sso_user_details(username)
         update_data_user.realm = self.realm
         update_data_user.userId = f"{user_details['id']}"
@@ -3729,13 +3728,13 @@ class SSOHost(Host):
             self.execute(f"{self.kcadm} update -r {self.realm} {group_path} -f update_user")
 
     def delete_sso_user(self, username):
-        """Delete the RHSSO user"""
+        """Delete the SSO user"""
         user_details = self.get_sso_user_details(username)
         self.execute(f"{self.kcadm} delete -r {self.realm} users/{user_details['id']}")
 
     def create_group(self, group_name=None):
-        """Create the RHSSO group"""
-        update_user_group = Box(RHSSO_NEW_GROUP)
+        """Create the RHBK group"""
+        update_user_group = Box(RHBK_NEW_GROUP)
         if not group_name:
             group_name = gen_string('alphanumeric')
         update_user_group.name = group_name
@@ -3744,7 +3743,7 @@ class SSOHost(Host):
         return result.stdout
 
     def delete_sso_group(self, group_name):
-        """Delete the RHSSO group"""
+        """Delete the SSO group"""
         group_details = self.get_sso_groups_details(group_name)
         self.execute(f"{self.kcadm} delete -r {self.realm} groups/{group_details['id']}")
 
@@ -3807,21 +3806,6 @@ class RHBKHost(SSOHost):
         self.password = settings.rhbk.rhbk_password
         self.kcadm = RHBK_CLI
         kwargs['hostname'] = kwargs.get('hostname', settings.rhbk.host_name)
-        super().__init__(sat_obj, **kwargs)
-
-
-class RHSSOHost(SSOHost):
-    """Class for RHSSO functions and setup"""
-
-    def __init__(self, sat_obj, **kwargs):
-        self.uri = settings.rhsso.host_url
-        self.host_name = settings.rhsso.host_name
-        self.host_port = 443
-        self.realm = settings.rhsso.realm
-        self.user = settings.rhsso.rhsso_user
-        self.password = settings.rhsso.rhsso_password
-        self.kcadm = KEY_CLOAK_CLI
-        kwargs['hostname'] = kwargs.get('hostname', settings.rhsso.host_name)
         super().__init__(sat_obj, **kwargs)
 
 

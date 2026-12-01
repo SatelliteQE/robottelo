@@ -13,7 +13,7 @@ from robottelo.constants import (
     LDAP_ATTR,
     LDAP_SERVER_TYPE,
 )
-from robottelo.hosts import IPAHost, RHBKHost, RHSSOHost
+from robottelo.hosts import IPAHost, RHBKHost
 from robottelo.logging import logger
 from robottelo.utils.datafactory import gen_string
 
@@ -23,11 +23,8 @@ LOGGEDOUT = 'Logged out.'
 @pytest.fixture(scope='module')
 def default_sso_host(request, module_target_sat):
     """Returns default sso host"""
-    if hasattr(request, 'param') and request.param:
-        logger.info("Using RHBK host for SSO")
-        return RHBKHost(module_target_sat)
-    logger.info("Using RHSSO host for SSO")
-    return RHSSOHost(module_target_sat)
+    logger.info("Using RHBK host for SSO")
+    return RHBKHost(module_target_sat)
 
 
 @pytest.fixture(scope='module')
@@ -291,16 +288,11 @@ def auth_data(request, ad_data, ipa_data):
 
 
 @pytest.fixture(scope='module')
-def enroll_configure_rhsso_external_auth(request, module_target_sat):
-    """Enroll the Satellite6 Server to an RHSSO Server."""
-    if hasattr(request, 'param') and request.param:
-        uri = f'https://{settings.rhbk.host_name}:{settings.rhbk.host_port}'
-        password = settings.rhbk.rhbk_password
-        realm = settings.rhbk.realm
-    else:
-        uri = f'https://{settings.rhsso.host_name}:443'
-        password = settings.rhsso.rhsso_password
-        realm = settings.rhsso.realm
+def enroll_configure_rhbk_external_auth(request, module_target_sat):
+    """Enroll the Satellite6 Server to an RHBK SSO Server."""
+    uri = f'https://{settings.rhbk.host_name}:{settings.rhbk.host_port}'
+    password = settings.rhbk.rhbk_password
+    realm = settings.rhbk.realm
     if settings.robottelo.rhel_source == "ga":
         module_target_sat.register_to_cdn()
     # keycloak-httpd-client-install needs lxml but it's not an rpm dependency + is not documented
@@ -336,16 +328,16 @@ def enroll_configure_rhsso_external_auth(request, module_target_sat):
 
 
 @pytest.fixture(scope='module')
-def enable_external_auth_rhsso(
-    enroll_configure_rhsso_external_auth, default_sso_host, module_target_sat
+def enable_external_auth_sso(
+    enroll_configure_sso_external_auth, default_sso_host, module_target_sat
 ):
-    """register the satellite with RH-SSO Server for single sign-on"""
+    """register the satellite with SSO Server for single sign-on"""
     client_id = default_sso_host.get_sso_client_id()
     default_sso_host.create_mapper(GROUP_MEMBERSHIP_MAPPER, client_id)
     audience_mapper = copy.deepcopy(AUDIENCE_MAPPER)
     audience_mapper['config']['included.client.audience'] = audience_mapper['config'][
         'included.client.audience'
-    ].format(rhsso_host=module_target_sat.hostname)
+    ].format(sso_host=module_target_sat.hostname)
     default_sso_host.create_mapper(audience_mapper, client_id)
     default_sso_host.set_the_redirect_uri()
 
@@ -381,15 +373,11 @@ def configure_realm(module_target_sat, default_ipa_host):
 
 
 @pytest.fixture(scope="module")
-def rhsso_setting_setup(request, module_target_sat):
-    """Update the RHSSO setting and revert it in cleanup"""
-    if hasattr(request, 'param') and request.param:
-        uri = f'{settings.rhbk.host_url}'
-        realm = settings.rhbk.realm
-    else:
-        uri = settings.rhsso.host_url
-        realm = settings.rhsso.realm
-    rhhso_settings = {
+def rhbk_setting_setup(request, module_target_sat):
+    """Update the RHBK SSO setting and revert it in cleanup"""
+    uri = f'{settings.rhbk.host_url}'
+    realm = settings.rhbk.realm
+    sso_settings = {
         'authorize_login_delegation': True,
         'authorize_login_delegation_auth_source_user_autocreate': 'External',
         'login_delegation_logout_url': f'https://{module_target_sat.hostname}/users/extlogout',
@@ -398,7 +386,7 @@ def rhsso_setting_setup(request, module_target_sat):
         'oidc_issuer': f'{uri}/auth/realms/{realm}',
         'oidc_jwks_url': f'{uri}/auth/realms/{realm}/protocol/openid-connect/certs',
     }
-    for setting_name, setting_value in rhhso_settings.items():
+    for setting_name, setting_value in sso_settings.items():
         # replace entietes field with targetsat.api
         setting_entity = module_target_sat.api.Setting().search(
             query={'search': f'name={setting_name}'}
@@ -414,8 +402,8 @@ def rhsso_setting_setup(request, module_target_sat):
 
 
 @pytest.fixture(scope="module")
-def rhsso_setting_setup_with_timeout(module_target_sat, rhsso_setting_setup):
-    """Update the RHSSO setting with timeout setting and revert it in cleanup"""
+def rhbk_setting_setup_with_timeout(module_target_sat, rhbk_setting_setup):
+    """Update the RHBK SSO setting with timeout setting and revert it in cleanup"""
     setting_entity = module_target_sat.api.Setting().search(query={'search': 'name=idle_timeout'})[
         0
     ]
