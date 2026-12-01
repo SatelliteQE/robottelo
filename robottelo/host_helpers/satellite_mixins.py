@@ -490,11 +490,10 @@ class ProvisioningSetup:
     def provisioning_ssh_jump_host(self):
         """Install the rocket-bastion SSH configuration and key for finish provisioning."""
         file_path = settings.provisioning.ssh_jump_host.ssh_key_file_path
-        _, ssh_key_file = mkstemp()
-        with open(ssh_key_file, 'w') as f:
-            f.write(settings.provisioning.ssh_jump_host.private_key)
-        self.put(ssh_key_file, settings.provisioning.ssh_jump_host.ssh_key_file_path)
-        self.execute(f'chown foreman:foreman {file_path} && chmod 600 {file_path}')
+        private_key = settings.provisioning.ssh_jump_host.private_key
+        private_key = private_key.replace(r'\r\n', '\n').replace(r'\n', '\n')
+        private_key = '\n'.join(private_key.strip().splitlines()) + '\n'
+        remote_config_path = '/etc/ssh/ssh_config.d/40-redhat.conf'
 
         # Inject the ssh config
         ssh_config = dedent(f'''\
@@ -509,6 +508,59 @@ class ProvisioningSetup:
             Host *
                 ProxyJump rocket-bastion-jump-host
         ''')
+        foremanctl = self.install_method == InstallMethod.FOREMANCTL
+        if foremanctl:
+            dropin = '/etc/containers/systemd/foreman.container.d/90-robottelo-ssh.conf'
+            section = 'Container'
+        else:
+            dropin = '/etc/systemd/system/foreman.service.d/90-robottelo-ssh.conf'
+            section = 'Service'
+
+        # Finish the restart before any test copies SSH files into the new container.
+        with FileLock(robottelo_tmp_dir / f'provision-ssh-env-{self.hostname}', timeout=600):
+            if self.execute(f'test -f {dropin}').status:
+                env = f'[{section}]\nEnvironment=FOREMAN_PROVISION_SSH_CONFIG=true\n'
+                self.put(env, dropin, temp_file=True)
+                result = self.execute('systemctl daemon-reload && systemctl restart foreman')
+                if result.status:
+                    self.execute(f'rm -f {dropin}')
+                    raise SatelliteHostError(result.stderr)
+
+        if foremanctl:
+            # self.put uploads to the Satellite host. Pass each file to the running container.
+            staging = self.execute('mktemp -d /run/robottelo-ssh.XXXXXXXX')
+            if staging.status:
+                raise SatelliteHostError(staging.stderr)
+            directory = staging.stdout.strip()
+            podman = 'podman exec -i --user 0 foreman'
+            try:
+                for content, target, permissions in (
+                    (private_key, file_path, '-m 0600 -o foreman -g foreman'),
+                    (ssh_config, remote_config_path, '-m 0644'),
+                ):
+                    self.put(content, f'{directory}/input', temp_file=True)
+                    # Rename the completed file so parallel tests always read a complete key or config.
+                    temporary = f'{target}.{PurePath(directory).name}'
+                    install = (
+                        'trap \'rm -f -- "$1"\' EXIT\n'
+                        'install -d -m 0700 -o foreman -g foreman ~foreman/.ssh\n'
+                        f'install -D {permissions} /dev/stdin "$1"\n'
+                        'mv -fT -- "$1" "$2"'
+                    )
+                    command = shlex.join(['sh', '-ec', install, 'sh', temporary, target])
+                    result = self.execute(f'{podman} {command} < {shlex.quote(directory)}/input')
+                    if result.status:
+                        raise SatelliteHostError(f'Could not install {target}: {result.stderr}')
+            finally:
+                self.execute(f'rm -rf -- {shlex.quote(directory)}')
+            return
+
+        _, ssh_key_file = mkstemp()
+        with open(ssh_key_file, 'w') as f:
+            f.write(private_key)
+        self.put(ssh_key_file, settings.provisioning.ssh_jump_host.ssh_key_file_path)
+        self.execute(f'chown foreman:foreman {file_path} && chmod 600 {file_path}')
+
         # Write SSH configuration locally
         _, ssh_config_file = mkstemp(suffix='.conf')
 
@@ -516,7 +568,6 @@ class ProvisioningSetup:
             f.write(ssh_config)
 
         # Copy SSH configuration to Satellite
-        remote_config_path = '/etc/ssh/ssh_config.d/40-redhat.conf'
         self.put(ssh_config_file, remote_config_path)
         self.execute(f'chmod 644 {remote_config_path}')
 
