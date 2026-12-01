@@ -455,12 +455,26 @@ def test_positive_selects_the_core_used_for_registration(tmp_path, monkeypatch, 
     assert sys.path[0] == available_egg
 
 
-@pytest.mark.parametrize('major', [7, 8, 9, 10])
-def test_positive_readiness_uses_client_python(major):
+# These are stubbed interpreter branches, not provisioned RHEL hosts. Keep the
+# RHEL 7 regression even when it falls outside the latest supported releases.
+@pytest.mark.parametrize(
+    ('major', 'expected_lookup'),
+    [
+        pytest.param(7, 'command -v /usr/bin/python2', id='rhel7-python2'),
+        pytest.param(
+            8,
+            'command -v /usr/libexec/platform-python || command -v python3 || command -v python',
+            id='modern-rhel-python',
+        ),
+    ],
+)
+def test_positive_readiness_uses_client_python(major, expected_lookup):
     """Use Python 2 for RHEL 7 even when an optional Python 3 is installed.
 
     :id: 3faec50a-3e06-44eb-b32b-4c117acf0b15
-    :steps: Build the readiness command for each supported RHEL major version.
+
+    :steps: Build the readiness command for RHEL 7 and a representative newer RHEL.
+
     :expectedresults: RHEL 7 selects python2; newer hosts retain their interpreter lookup.
     """
     host = StubHost([SimpleNamespace(status=0, stdout='ready')])
@@ -468,20 +482,13 @@ def test_positive_readiness_uses_client_python(major):
 
     host.wait_for_insights_registration(SimpleNamespace(iop_enabled=False))
 
-    command = host.execute.call_args.args[0]
-    assert shlex.split(command)[-3:] == [
-        '$python_bin',
-        '-c',
-        Path(insights_readiness.__file__).read_text(),
-    ]
-    lookup = command.split(') ', 1)[0]
-    if major == 7:
-        assert lookup == 'python_bin=$(command -v /usr/bin/python2'
-    else:
-        assert lookup == (
-            'python_bin=$(command -v /usr/libexec/platform-python || command -v python3 '
-            '|| command -v python'
-        )
+    source = Path(insights_readiness.__file__).read_text()
+    expected_command = (
+        f'python_bin=$({expected_lookup}) '
+        '|| { echo "Insights readiness check needs the client Python interpreter"; exit 1; }; '
+        f'timeout -k 1s {TIMEOUT + 1}s "$python_bin" -c {shlex.quote(source)}'
+    )
+    host.execute.assert_called_once_with(expected_command, timeout=f'{TIMEOUT + 3}s')
 
 
 @pytest.mark.parametrize('scenario', ['old-log', 'latest-bootstrap', 'modern-log', 'untrusted'])
@@ -489,7 +496,9 @@ def test_positive_selects_older_client_bootstrap_core(scenario, tmp_path, monkey
     """Recognize older client logs without weakening Core path validation.
 
     :id: a47107e1-7272-4653-bf98-2f1091954e00
+
     :steps: Select Core from old, mixed-format, or untrusted log entries.
+
     :expectedresults: The latest bootstrap is used only without an upload Core; unsafe paths fail.
     """
     log = tmp_path / 'client.log'
@@ -499,9 +508,11 @@ def test_positive_selects_older_client_bootstrap_core(scenario, tmp_path, monkey
         contents += 'DEBUG root Loaded initial egg: /var/lib/insights/last_stable.egg/insights\n'
         expected = '/var/lib/insights/last_stable.egg'
     if scenario == 'modern-log':
+        # The parser ignores the Core version; this is synthetic log data,
+        # not a dependency on the version installed by current/future releases.
         contents += (
             'path=/var/lib/insights/last_stable.egg/insights/client/client.py, '
-            'version=3.8.4, phase=collect_and_output, arguments=--register\n'
+            'version=0.0.0, phase=collect_and_output, arguments=--register\n'
         )
         expected = '/var/lib/insights/last_stable.egg'
     if scenario == 'untrusted':
@@ -525,7 +536,9 @@ def test_negative_core_selection_requires_a_log_record(scenario, tmp_path, monke
     """Never silently import a different Core from the default Python path.
 
     :id: 0a17a747-f06a-483f-a75f-23f8e6201eae
+
     :steps: Select Core from a missing, unreadable, or unrecognized client log.
+
     :expectedresults: Selection fails explicitly without modifying the Python path.
     """
     log = tmp_path / 'client.log'
@@ -550,7 +563,9 @@ def test_positive_core_log_decoding_uses_python2_signature(monkeypatch):
     """Read an older log with Python 2-compatible decode arguments.
 
     :id: 555209ec-f685-4e92-9171-dee38dada9c0
+
     :steps: Read a log through a byte string whose decode accepts only positional arguments.
+
     :expectedresults: Invalid UTF-8 is replaced and the recorded egg is selected.
     """
 
@@ -574,7 +589,9 @@ def test_negative_core_import_failure_identifies_stage(monkeypatch, capsys):
     """Identify import failures without leaking exception details.
 
     :id: 3c9f3294-dcff-4a97-a6d4-b2422df36b73
+
     :steps: Run the helper with an unavailable Insights Core import.
+
     :expectedresults: Failure identifies the import stage but does not expose exception text.
     """
     monkeypatch.setattr(insights_readiness, 'select_client_core', Mock())
@@ -590,7 +607,9 @@ def test_positive_older_core_nonlegacy_mode_does_not_poll(monkeypatch, capsys):
     """Allow an older bootstrapped Core to bypass the legacy-only lookup.
 
     :id: 6ef9c055-3535-42f7-93d5-b6ae706fa702
+
     :steps: Load client configuration that auto-configuration switches to non-legacy mode.
+
     :expectedresults: The helper succeeds without reading identity or constructing a connection.
     """
     config = SimpleNamespace(legacy_upload=True)
