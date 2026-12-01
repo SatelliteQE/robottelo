@@ -32,15 +32,15 @@ from robottelo.utils.datafactory import filtered_datapoint, parametrized
 pytestmark = pytest.mark.network_sensitive
 
 
-def _last_day_of_month(date):
+def last_day_of_month(date):
     return monthrange(date.year, date.month)[1]
 
 
-def _last_friday_of_month(date):
+def last_friday_of_month(date):
     return (date + relativedelta(day=31, weekday=FR(-1))).day
 
 
-def _next_monthly_occurrence(now, day_of_month, hour):
+def next_monthly_occurrence(now, day_of_month, hour):
     """Compute the next occurrence of a monthly cron pattern.
 
     ``day_of_month`` receives a date in the target month and returns the
@@ -55,7 +55,7 @@ def _next_monthly_occurrence(now, day_of_month, hour):
     return occurrence.strftime('%Y/%m/%d %H:%M:%S')
 
 
-def _next_sunday_midnight(now):
+def next_sunday_midnight(now):
     """Compute the next occurrence of a Sunday-midnight cron pattern.
 
     Cron weeks start on Monday, so on a Sunday the current day itself is the
@@ -991,13 +991,13 @@ class TestRemoteExecution:
         fugit_expressions = [
             ['@yearly', lambda now: f'{now.year + 1}/01/01 00:00:00'],
             ['@monthly', lambda now: f'{(now + relativedelta(months=1)):%Y/%m}/01 00:00:00'],
-            ['@weekly', _next_sunday_midnight],
+            ['@weekly', next_sunday_midnight],
             ['@midnight', lambda now: f'{(now + timedelta(days=1)):%Y/%m/%d} 00:00:00'],
             ['@hourly', lambda now: f'{(now + timedelta(hours=1)):%Y/%m/%d %H}:00:00'],
             # last day of month
-            ['0 0 last * *', lambda now: _next_monthly_occurrence(now, _last_day_of_month, 0)],
+            ['0 0 last * *', lambda now: next_monthly_occurrence(now, last_day_of_month, 0)],
             # last friday of month at 7
-            ['0 7 * * fri#-1', lambda now: _next_monthly_occurrence(now, _last_friday_of_month, 7)],
+            ['0 7 * * fri#-1', lambda now: next_monthly_occurrence(now, last_friday_of_month, 7)],
         ]
         for exp in fugit_expressions:
             invocation_command = target_sat.cli_factory.job_invocation(
