@@ -260,7 +260,10 @@ API_PATHS = {
         '/katello/api/content_views/:composite_content_view_id/content_view_components/add',
         '/katello/api/content_views/:composite_content_view_id/content_view_components/remove',
     ),
-    'content_view_environments': ('/katello/api/content_view_environments',),
+    'content_view_environments': (
+        '/katello/api/content_view_environments',
+        '/katello/api/content_view_environments/:id',
+    ),
     'content_view_filter_rules': (
         '/katello/api/content_view_filters/:content_view_filter_id/rules',
         '/katello/api/content_view_filters/:content_view_filter_id/rules',
@@ -323,7 +326,6 @@ API_PATHS = {
         '/api/v2/discovery_rules/:id',
         '/api/v2/discovery_rules/:id',
     ),
-    'disks': ('/api/bootdisk', '/api/bootdisk/generic', '/api/bootdisk/hosts/:host_id'),
     'docker_manifests': (
         '/katello/api/docker_manifests/:id',
         '/katello/api/docker_manifests/compare',
@@ -426,7 +428,6 @@ API_PATHS = {
     'host_statuses': ('/api/host_statuses',),
     'host_subscriptions': (
         '/api/hosts/:host_id/subscriptions',
-        '/api/hosts/:host_id/subscriptions',
         '/api/hosts/:host_id/subscriptions/available_release_versions',
         '/api/hosts/:host_id/subscriptions/enabled_repositories',
         '/api/hosts/:host_id/subscriptions/content_override',
@@ -490,6 +491,7 @@ API_PATHS = {
         '/api/hosts/bulk/disassociate',
         '/api/hosts/bulk/assign_organization',
         '/api/hosts/bulk/assign_location',
+        '/api/hosts/bulk/manage_notifications',
         '/api/hosts/bulk/add_host_collections',
         '/api/hosts/bulk/remove_host_collections',
         '/api/hosts/bulk/applicable_errata',
@@ -515,7 +517,7 @@ API_PATHS = {
         '/api/hosts/:host_id/packages',
         '/api/host_packages/:id',
         '/api/host_packages/compare',
-        '/api/host_packages/installed_packages',
+        '/api/hosts/host_packages/installed_packages',
         '/api/hosts/:host_id/transient_packages/containerfile_install_command',
     ),
     'http_proxies': (
@@ -742,7 +744,6 @@ API_PATHS = {
         '/api/api/hosts/:id/available_remote_execution_features',
     ),
     'scap_content_profiles': ('/api/compliance/scap_content_profiles',),
-    'simple_content_access': (),
     'registration': ('/api/register', '/api/register'),
     'registration_commands': ('/api/registration_commands',),
     'registration_tokens': (
@@ -831,7 +832,6 @@ API_PATHS = {
         '/api/users/:user_id/ssh_keys/:id',
         '/api/users/:user_id/ssh_keys/:id',
     ),
-    'subnet_disks': ('/api/bootdisk', '/api/bootdisk/subnets/:subnet_id'),
     'subnets': (
         '/api/subnets',
         '/api/subnets',
@@ -859,6 +859,12 @@ API_PATHS = {
         '/katello/api/sync_plans/:id/sync',
     ),
     'sync': ('/katello/api/repositories/:repository_id/sync',),
+    'sync_status': (
+        '/katello/api/sync_status',
+        '/katello/api/sync_status/poll',
+        '/katello/api/sync_status/sync',
+        '/katello/api/sync_status/:id',
+    ),
     'tailoring_files': (
         '/api/compliance/tailoring_files',
         '/api/compliance/tailoring_files',
@@ -875,7 +881,6 @@ API_PATHS = {
         '/api/users/:user_id/table_preferences',
         '/api/users/:user_id/table_preferences/:name',
     ),
-    'templates': ('/api/templates/export', '/api/templates/import'),
     'template_combinations': (
         '/api/provisioning_templates/:provisioning_template_id/template_combinations',
         '/api/provisioning_templates/:provisioning_template_id/template_combinations',
