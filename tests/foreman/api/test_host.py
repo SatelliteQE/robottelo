@@ -635,7 +635,9 @@ def test_positive_bulk_manage_notifications(request, module_target_sat, notifica
 
     # Step 2: Submit a config report with errors and verify email arrives
     marker_1 = gen_string('alphanumeric')
-    submit_config_report_with_error(module_target_sat, user.login, user_password, host.name, marker_1)
+    submit_config_report_with_error(
+        module_target_sat, user.login, user_password, host.name, marker_1
+    )
     wait_for_mail(module_target_sat, notification_mail, marker_1, timeout=300)
 
     # Step 3: Disable notifications via bulk API
@@ -649,7 +651,9 @@ def test_positive_bulk_manage_notifications(request, module_target_sat, notifica
 
     # Step 4: Submit another config report and verify NO email arrives
     marker_2 = gen_string('alphanumeric')
-    submit_config_report_with_error(module_target_sat, user.login, user_password, host.name, marker_2)
+    submit_config_report_with_error(
+        module_target_sat, user.login, user_password, host.name, marker_2
+    )
     with pytest.raises(TimedOutError):
         wait_for_mail(module_target_sat, notification_mail, marker_2, timeout=120)
 
