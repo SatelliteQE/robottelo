@@ -2033,9 +2033,9 @@ class TestExportImport:
         :expectedresults:
             1. Imported library should have the ansible collection present in the imported product.
 
-        :BlockedBy: SAT-23051
+        :BlockedBy: SAT-53990
 
-        :Verifies: SAT-23051
+        :Verifies: SAT-23051, SAT-53990
         """
         # setup ansible_collection product and repo
         export_product = target_sat.cli_factory.make_product({'organization-id': function_org.id})
