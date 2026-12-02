@@ -451,3 +451,30 @@ def test_positive_selects_the_core_used_for_registration(tmp_path, monkeypatch, 
     select_client_core(str(log))
 
     assert sys.path[0] == available_egg
+
+
+def test_positive_selects_the_core_from_a_rhel7_client_log(tmp_path, monkeypatch):
+    """Fall back to the loaded-egg line written by insights-client 3.1.x on RHEL 7.
+
+    :id: 53793350-eb26-4296-a885-1541dc883709
+
+    :steps: Read a RHEL 7 client log that records only the egg it loaded.
+
+    :expectedresults: That egg is placed first on the import path, so
+        insights.client stays importable on RHEL 7 where the package exists
+        only inside the egg.
+    """
+    rpm_egg = '/etc/insights-client/rpm.egg'
+    log = tmp_path / 'insights-client.log'
+    log.write_text(
+        'DEBUG root Loaded initial egg: /etc/insights-client/rpm.egg/insights\n'
+        'DEBUG insights.client.utilities Core version: 3.2.15-1\n'
+    )
+    monkeypatch.setattr(
+        'robottelo.utils.insights_readiness.os.path.exists', lambda path: path == rpm_egg
+    )
+    monkeypatch.setattr(sys, 'path', list(sys.path))
+
+    select_client_core(str(log))
+
+    assert sys.path[0] == rpm_egg

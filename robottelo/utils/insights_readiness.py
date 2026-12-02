@@ -36,7 +36,12 @@ def select_client_core(log_path='/var/log/insights-client/insights-client.log'):
         r'path=(\S+)/insights/client/client\.py, version=[^,]+, '
         r'phase=collect_and_output, arguments=[^\n]*--register\b'
     )
-    matches = list(re.finditer(pattern, log))
+    # insights-client 3.1.x (RHEL 7) never writes that phase line; the egg it
+    # loaded is then the only Core it can have registered with. Without this
+    # fallback the egg is left off sys.path and importing insights.client fails,
+    # because on RHEL 7 the package exists only inside the egg.
+    fallback = r'Loaded initial egg: (\S+)/insights\b'
+    matches = list(re.finditer(pattern, log)) or list(re.finditer(fallback, log))
     if not matches:
         return
     root = matches[-1].group(1)
