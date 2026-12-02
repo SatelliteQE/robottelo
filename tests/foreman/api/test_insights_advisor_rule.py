@@ -25,8 +25,14 @@ from tests.foreman.ui.test_rhcloud_insights import (
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_rule_reporting_rule(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, rhel_contenthost
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
 ):
     """Check that a host reporting a known vulnerability appears in rule endpoints.
 
@@ -42,15 +48,8 @@ def test_insights_rule_reporting_rule(
 
     :expectedresults: The host appears in reports, systems_detail, and systems endpoints.
     """
-    rhel_contenthost.api_register(
-        module_target_sat_insights,
-        organization=rhcloud_manifest_org,
-        activation_keys=[rhcloud_activation_key.name],
-        setup_insights=True,
-    )
-    rhel_contenthost.execute('insights-client --register')
-    create_insights_recommendation(rhel_contenthost)
-    insights_uuid = rhel_contenthost.get_insights_id()
+    create_insights_recommendation(rhel_insights_vm)
+    insights_uuid = rhel_insights_vm.get_insights_id()
 
     reports_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/system/{insights_uuid}/reports'
 
@@ -96,8 +95,14 @@ def test_insights_rule_reporting_rule(
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_ack_hosts(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, rhel_contenthost
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
 ):
     """Check that hosts can be acked for a specific rule via the ack_hosts endpoint.
 
@@ -113,15 +118,8 @@ def test_insights_ack_hosts(
 
     :expectedresults: The ack_hosts POST returns 200 with count > 0 and empty host_ids.
     """
-    rhel_contenthost.api_register(
-        module_target_sat_insights,
-        organization=rhcloud_manifest_org,
-        activation_keys=[rhcloud_activation_key.name],
-        setup_insights=True,
-    )
-    rhel_contenthost.execute('insights-client --register')
-    create_insights_recommendation(rhel_contenthost)
-    insights_uuid = rhel_contenthost.get_insights_id()
+    create_insights_recommendation(rhel_insights_vm)
+    insights_uuid = rhel_insights_vm.get_insights_id()
 
     justification = 'first justification'
 
@@ -161,8 +159,14 @@ def test_insights_ack_hosts(
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_rule_ack_hides_all_hosts(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, content_hosts
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vms
 ):
     """Check that a rule-level ack hides all hosts from the rule systems endpoint.
 
@@ -181,14 +185,7 @@ def test_insights_rule_ack_hides_all_hosts(
         the ack, all hosts reappear.
     """
     insights_uuids = []
-    for host in content_hosts:
-        host.api_register(
-            module_target_sat_insights,
-            organization=rhcloud_manifest_org,
-            activation_keys=[rhcloud_activation_key.name],
-            setup_insights=True,
-        )
-        host.execute('insights-client --register')
+    for host in rhel_insights_vms:
         create_insights_recommendation(host)
         insights_uuids.append(host.get_insights_id())
 

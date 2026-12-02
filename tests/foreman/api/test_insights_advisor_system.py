@@ -25,8 +25,14 @@ from tests.foreman.ui.test_rhcloud_insights import (
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_systems(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, rhel_contenthost
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
 ):
     """Check that a registered host with insights appears in the systems endpoint.
 
@@ -34,20 +40,11 @@ def test_insights_systems(
 
     :steps:
         1. Register a content host to Satellite with setup_insights enabled
-        2. Run insights-client --register on the content host
-        3. Poll GET /insights_cloud/api/insights/v1/system until count > 0
+        2. Poll GET /insights_cloud/api/insights/v1/system until count > 0
 
     :expectedresults: The registered host appears in the Insights systems endpoint.
     """
-    rhel_contenthost.api_register(
-        module_target_sat_insights,
-        organization=rhcloud_manifest_org,
-        activation_keys=[rhcloud_activation_key.name],
-        setup_insights=True,
-    )
-    rhel_contenthost.execute('insights-client --register')
-
-    insights_uuid = rhel_contenthost.get_insights_id()
+    insights_uuid = rhel_insights_vm.get_insights_id()
 
     path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/system'
 
@@ -70,8 +67,14 @@ def test_insights_systems(
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_system_existing_with_rule(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, rhel_contenthost
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
 ):
     """Check that reports appear for a host with a known vulnerability.
 
@@ -85,15 +88,8 @@ def test_insights_system_existing_with_rule(
 
     :expectedresults: The reports endpoint returns a non-empty list for the host.
     """
-    rhel_contenthost.api_register(
-        module_target_sat_insights,
-        organization=rhcloud_manifest_org,
-        activation_keys=[rhcloud_activation_key.name],
-        setup_insights=True,
-    )
-    rhel_contenthost.execute('insights-client --register')
-    create_insights_recommendation(rhel_contenthost)
-    insights_uuid = rhel_contenthost.get_insights_id()
+    create_insights_recommendation(rhel_insights_vm)
+    insights_uuid = rhel_insights_vm.get_insights_id()
 
     path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/system/{insights_uuid}/reports'
 

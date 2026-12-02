@@ -25,8 +25,14 @@ from tests.foreman.ui.test_rhcloud_insights import (
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_stats_overview_one_system(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, rhel_contenthost
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
 ):
     """Check that stats overview reflects one important recommendation after a host reports a vulnerability.
 
@@ -40,14 +46,7 @@ def test_insights_stats_overview_one_system(
 
     :expectedresults: The response returns 200 with important equal to 1.
     """
-    rhel_contenthost.api_register(
-        module_target_sat_insights,
-        organization=rhcloud_manifest_org,
-        activation_keys=[rhcloud_activation_key.name],
-        setup_insights=True,
-    )
-    rhel_contenthost.execute('insights-client --register')
-    create_insights_recommendation(rhel_contenthost)
+    create_insights_recommendation(rhel_insights_vm)
 
     path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/stats/overview'
 
@@ -71,8 +70,14 @@ def test_insights_stats_overview_one_system(
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_stats_overview_after_ack(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, rhel_contenthost
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
 ):
     """Check that stats overview reflects zero important after acking the rule.
 
@@ -90,14 +95,7 @@ def test_insights_stats_overview_after_ack(
     :expectedresults: After acking, important drops to 0. After removing the ack,
         important returns to 1.
     """
-    rhel_contenthost.api_register(
-        module_target_sat_insights,
-        organization=rhcloud_manifest_org,
-        activation_keys=[rhcloud_activation_key.name],
-        setup_insights=True,
-    )
-    rhel_contenthost.execute('insights-client --register')
-    create_insights_recommendation(rhel_contenthost)
+    create_insights_recommendation(rhel_insights_vm)
 
     overview_path = (
         f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/stats/overview'

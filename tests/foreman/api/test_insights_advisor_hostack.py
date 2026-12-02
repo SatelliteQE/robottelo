@@ -25,8 +25,14 @@ from tests.foreman.ui.test_rhcloud_insights import (
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_create_hostack_not_existing_rule(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, rhel_contenthost
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
 ):
     """Check that creating a hostack with a non-existing rule returns 400.
 
@@ -34,20 +40,11 @@ def test_insights_create_hostack_not_existing_rule(
 
     :steps:
         1. Register a content host with insights
-        2. Run insights-client --register on the content host
-        3. Send POST to /insights_cloud/api/insights/v1/hostack/ with a fake rule
+        2. Send POST to /insights_cloud/api/insights/v1/hostack/ with a fake rule
 
     :expectedresults: The response returns 400.
     """
-    rhel_contenthost.api_register(
-        module_target_sat_insights,
-        organization=rhcloud_manifest_org,
-        activation_keys=[rhcloud_activation_key.name],
-        setup_insights=True,
-    )
-    rhel_contenthost.execute('insights-client --register')
-
-    insights_uuid = rhel_contenthost.get_insights_id()
+    insights_uuid = rhel_insights_vm.get_insights_id()
 
     path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/hostack/'
     response = client.post(
@@ -68,8 +65,14 @@ def test_insights_create_hostack_not_existing_rule(
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_create_hostack(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, rhel_contenthost
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
 ):
     """Check full CRUD lifecycle of a hostack: create, list, read, update, and delete.
 
@@ -94,15 +97,8 @@ def test_insights_create_hostack(
         The acked host is removed from the rule systems list, hosts_acked_count reflects
         the hostack lifecycle, and the host reappears after deletion.
     """
-    rhel_contenthost.api_register(
-        module_target_sat_insights,
-        organization=rhcloud_manifest_org,
-        activation_keys=[rhcloud_activation_key.name],
-        setup_insights=True,
-    )
-    rhel_contenthost.execute('insights-client --register')
-    create_insights_recommendation(rhel_contenthost)
-    insights_uuid = rhel_contenthost.get_insights_id()
+    create_insights_recommendation(rhel_insights_vm)
+    insights_uuid = rhel_insights_vm.get_insights_id()
 
     systems_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/rule/{OPENSSH_RECOMMENDATION_RULE_ID}/systems'
     hostack_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/hostack/'
@@ -259,8 +255,14 @@ def test_insights_create_hostack(
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match(f'^{settings.content_host.default_rhel_version}$')
+@pytest.mark.parametrize(
+    'module_target_sat_insights',
+    [False],
+    ids=['local'],
+    indirect=True,
+)
 def test_insights_hostack_multi_host(
-    rhcloud_manifest_org, rhcloud_activation_key, module_target_sat_insights, content_hosts
+    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vms
 ):
     """Check that acking one host does not affect another host reporting the same rule.
 
@@ -280,14 +282,7 @@ def test_insights_hostack_multi_host(
         The other host remains unaffected.
     """
     insights_uuids = []
-    for host in content_hosts:
-        host.api_register(
-            module_target_sat_insights,
-            organization=rhcloud_manifest_org,
-            activation_keys=[rhcloud_activation_key.name],
-            setup_insights=True,
-        )
-        host.execute('insights-client --register')
+    for host in rhel_insights_vms:
         create_insights_recommendation(host)
         insights_uuids.append(host.get_insights_id())
 
