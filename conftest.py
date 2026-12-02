@@ -5,7 +5,6 @@ import pytest
 pytest_plugins = [
     # Plugins
     'pytest_plugins.auto_vault',
-    'pytest_plugins.disable_rp_params',
     'pytest_plugins.external_logging',
     'pytest_plugins.fixture_markers',
     'pytest_plugins.infra_dependent_markers',
@@ -16,7 +15,6 @@ pytest_plugins = [
     'pytest_plugins.markers',
     'pytest_plugins.metadata_markers',
     'pytest_plugins.settings_skip',
-    'pytest_plugins.rerun_rp.rerun_rp',
     'pytest_plugins.fspath_plugins',
     'pytest_plugins.factory_collection',
     'pytest_plugins.sanity_plugin',
