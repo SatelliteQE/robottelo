@@ -1118,7 +1118,7 @@ class TestCapsuleContentManagement:
 
         sleep(20)
 
-        skopeo_cmd = 'skopeo --debug inspect docker://'
+        skopeo_cmd = 'skopeo --debug inspect --tls-verify=false docker://'
         for path in repo_paths:
             result = module_capsule_configured.execute(
                 f'{skopeo_cmd}{target_sat.hostname}/{path}:latest'
