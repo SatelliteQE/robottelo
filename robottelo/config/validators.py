@@ -336,15 +336,6 @@ VALIDATORS = dict(
     ],
     iss=[Validator('iss.separate_import_sat', default=True, is_type_of=bool)],
     performance=[Validator('performance.time_hammer', default=False)],
-    report_portal=[
-        Validator(
-            'report_portal.portal_url',
-            'report_portal.project',
-            'report_portal.api_key',
-            must_exist=True,
-        ),
-        Validator('report_portal.fail_threshold', default=20),
-    ],
     rh_cloud=[
         Validator('rh_cloud.token', required=True),
         Validator('rh_cloud.iop.image_paths', default={}, apply_default_on_none=True),
