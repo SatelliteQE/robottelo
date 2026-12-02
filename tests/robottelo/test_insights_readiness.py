@@ -473,7 +473,7 @@ def test_positive_selects_the_core_from_a_rhel7_client_log(tmp_path, monkeypatch
     monkeypatch.setattr(
         'robottelo.utils.insights_readiness.os.path.exists', lambda path: path == rpm_egg
     )
-    monkeypatch.setattr(sys, 'path', list(sys.path))
+    monkeypatch.setattr(sys, 'path', [])
 
     select_client_core(str(log))
 
