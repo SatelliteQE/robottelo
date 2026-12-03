@@ -9,7 +9,6 @@
 :CaseImportance: High
 """
 
-import awxkit
 from fauxfactory import gen_string
 import pytest
 from wait_for import wait_for
@@ -769,15 +768,12 @@ class TestAnsibleAAPIntegration:
         self,
         aap_client,
         sat,
+        credential_id,
         username=settings.server.admin_username,
         password=settings.server.admin_password,
-        creds_name=settings.AAP_INTEGRATION.satellite_credentials,
     ):
-        # Find the Satellite credentials in AAP and update it for target_sat.hostname and user credentials
+        # Update only the credential owned by this test invocation.
         api_base = '/api/controller/v2/'
-        creds_list = aap_client.get(
-            f'{api_base}credentials/', query_parameters=f'name={creds_name}'
-        ).json()
         new_creds = {
             'inputs': {
                 'host': f'https://{sat.hostname}',
@@ -785,19 +781,8 @@ class TestAnsibleAAPIntegration:
                 'password': password,
             }
         }
-        response = aap_client.patch(
-            f'{api_base}credentials/{creds_list["results"][0]["id"]}/', json=new_creds
-        )
+        response = aap_client.patch(f'{api_base}credentials/{credential_id}/', json=new_creds)
         assert response.ok
-
-    @pytest.fixture(scope='class')
-    def aap_client(self):
-        fqdn = settings.AAP_INTEGRATION.AAP25_FQDN
-        client = awxkit.api.client.Connection(f'https://{fqdn}/')
-        client.login(settings.AAP_INTEGRATION.USERNAME, settings.AAP_INTEGRATION.PASSWORD)
-
-        yield client
-        client.logout()
 
     @pytest.mark.parametrize('auth_type', ['admin', 'non-admin'])
     @pytest.mark.rhel_ver_list([settings.content_host.default_rhel_version])
@@ -808,7 +793,7 @@ class TestAnsibleAAPIntegration:
         module_org,
         module_location,
         module_ak_with_cv,
-        aap_client,
+        aap_resources,
         rhel_contenthost,
         auth_type,
     ):
@@ -819,8 +804,8 @@ class TestAnsibleAAPIntegration:
 
         :steps:
             1. Register content host to Satellite with admin and non-admin user
-            2. Update Satellite type credentials in AAP
-            3. Find Satellite inventory, inventory source and sync inventory source in AAP
+            2. Update the isolated Satellite credential in AAP
+            3. Sync the isolated Satellite inventory source in AAP
             4. Verify registered hosts are added to Satellite inventory
 
         :expectedresults: All hosts managed by Satellite are added to Satellite inventory.
@@ -829,7 +814,9 @@ class TestAnsibleAAPIntegration:
 
         :customerscenario: true
         """
-        inventory_name = settings.AAP_INTEGRATION.satellite_inventory
+        aap_client = aap_resources.client
+        inventory_id = aap_resources.inventory.id
+        source_id = aap_resources.source.id
         api_base = '/api/controller/v2/'
 
         password = settings.server.admin_password
@@ -871,19 +858,11 @@ class TestAnsibleAAPIntegration:
             force=True,
         )
         assert result.status == 0, f'Failed to register host: {result.stderr}'
-        # Find the Satellite credentials in AAP and update it for target_sat.hostname and user credentials
-        self.update_sat_credentials_in_aap(aap_client, target_sat, username=login)
-
-        # Find the Satellite inventory in AAP and update it for target_sat and user credentials
-        inv_list = aap_client.get(
-            f'{api_base}inventories/', query_parameters=f'name={inventory_name}'
-        ).json()
-        inv_source_list = aap_client.get(
-            f'{api_base}inventories/{inv_list["results"][0]["id"]}/inventory_sources/'
-        ).json()
-        sync_response = aap_client.post(
-            f'{api_base}inventory_sources/{inv_source_list["results"][0]["id"]}/update/'
+        self.update_sat_credentials_in_aap(
+            aap_client, target_sat, aap_resources.credential.id, username=login
         )
+
+        sync_response = aap_client.post(f'{api_base}inventory_sources/{source_id}/update/')
         assert sync_response.ok
         wait_for(
             lambda: (
@@ -891,7 +870,7 @@ class TestAnsibleAAPIntegration:
                 in [
                     host['name']
                     for host in aap_client.get(
-                        f'{api_base}inventories/{inv_list["results"][0]["id"]}/hosts/?search={rhel_contenthost.hostname}'
+                        f'{api_base}inventories/{inventory_id}/hosts/?search={rhel_contenthost.hostname}'
                     ).json()['results']
                 ]
             ),
@@ -900,7 +879,7 @@ class TestAnsibleAAPIntegration:
         )
         # Find the hosts in Satellite inventory in AAP and verify if target_sat is listed in inventory
         hosts_list = aap_client.get(
-            f'{api_base}inventories/{inv_list["results"][0]["id"]}/hosts/?search={rhel_contenthost.hostname}'
+            f'{api_base}inventories/{inventory_id}/hosts/?search={rhel_contenthost.hostname}'
         ).json()
         assert rhel_contenthost.hostname in [host['name'] for host in hosts_list['results']]
 
@@ -909,7 +888,7 @@ class TestAnsibleAAPIntegration:
     def test_positive_ansible_provisioning_callback(
         self,
         request,
-        aap_client,
+        aap_resources,
         module_provisioning_sat,
         module_sca_manifest_org,
         module_location,
@@ -927,7 +906,7 @@ class TestAnsibleAAPIntegration:
 
         :steps:
             1. Configure Satellite for provisioning
-            2. Update Satellite type credentials in AAP
+            2. Update the isolated Satellite credential and callback job template in AAP
             3. Create or update a hostgroup to add hostgroup parameters for provisioning callback
             4. Provision a RHEL hosts which must be added to Satellite inventory
             5. Find Satellite inventory, inventory source and sync inventory source in AAP
@@ -941,32 +920,33 @@ class TestAnsibleAAPIntegration:
 
         :customerscenario: true
         """
+        aap_client = aap_resources.client
+        inventory_id = aap_resources.inventory.id
+        source_id = aap_resources.source.id
         host_mac_addr = provisioning_host.provisioning_nic_mac_addr
         sat = module_provisioning_sat.sat
         aap_fqdn = settings.AAP_INTEGRATION.AAP25_FQDN
         api_base = '/api/controller/v2/'
         aap_api_url = f'https://{aap_fqdn}{api_base}'
         job_template = settings.AAP_INTEGRATION.callback_job_template
-        config_key = settings.AAP_INTEGRATION.host_config_key
-        inventory_name = settings.AAP_INTEGRATION.satellite_inventory
+        config_key = gen_string('alphanumeric', 32)
         extra_vars_dict = '{"package_install": "tmux"}'
 
-        # Find the Satellite credentials in AAP and update it for sat.hostname and user credentials
-        self.update_sat_credentials_in_aap(aap_client, sat)
-
-        # Find the Satellite inventory in AAP and update it for provisioning_sat and user credentials
-        inv_list = aap_client.get(
-            f'{api_base}inventories/', query_parameters=f'name={inventory_name}'
-        ).json()
-        inv_source_list = aap_client.get(
-            f'{api_base}inventories/{inv_list["results"][0]["id"]}/inventory_sources/'
-        ).json()
+        self.update_sat_credentials_in_aap(aap_client, sat, aap_resources.credential.id)
 
         # Find the provisioning callback job template id, which is required for provisioning
         jt_list = aap_client.get(
             f'{api_base}job_templates/', query_parameters=f"name={job_template}"
         ).json()
-        template_id = jt_list['results'][0]['id']
+        template = aap_resources.create(
+            jt_list['results'][0]['related']['copy'],
+            {'name': f'robottelo-aap-{gen_string("alphanumeric", 12)}'},
+        )
+        template_id = template['id']
+        response = aap_client.patch(
+            template['url'], json={'inventory': inventory_id, 'host_config_key': config_key}
+        )
+        response.raise_for_status()
 
         # Update the provisioning callback parameters in hostgroup
         existing_params = provisioning_hostgroup.group_parameters_attributes
@@ -1033,9 +1013,7 @@ class TestAnsibleAAPIntegration:
             )
 
         # Sync the AAP inventory to add a provisioning host
-        sync_response = aap_client.post(
-            f'{api_base}inventory_sources/{inv_source_list["results"][0]["id"]}/update/'
-        )
+        sync_response = aap_client.post(f'{api_base}inventory_sources/{source_id}/update/')
         assert sync_response.ok
 
         wait_for(
@@ -1044,7 +1022,7 @@ class TestAnsibleAAPIntegration:
                 in [
                     host['name']
                     for host in aap_client.get(
-                        f'{api_base}inventories/{inv_list["results"][0]["id"]}/hosts/?search={hostname}'
+                        f'{api_base}inventories/{inventory_id}/hosts/?search={hostname}'
                     ).json()['results']
                 ]
             ),
@@ -1053,7 +1031,7 @@ class TestAnsibleAAPIntegration:
         )
         # Find the hosts in AAP inventory and verify if provisioning host is listed in inventory
         hosts_list = aap_client.get(
-            f'{api_base}inventories/{inv_list["results"][0]["id"]}/hosts/?search={hostname}'
+            f'{api_base}inventories/{inventory_id}/hosts/?search={hostname}'
         ).json()
         assert hostname in [host['name'] for host in hosts_list['results']]
         assert provisioning_host.execute('systemctl start ansible-callback').status == 0
