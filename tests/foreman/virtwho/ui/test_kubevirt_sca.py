@@ -22,10 +22,6 @@ from robottelo.utils.virtwho import (
     hypervisor_guest_mapping_newcontent_ui,
 )
 
-# TODO: Remove this marker when SAT-44794 is complete.
-pytestmark = pytest.mark.foreman_installer
-
-
 class TestVirtwhoConfigforKubevirt:
     def test_positive_deploy_configure_by_script(
         self, module_sca_manifest_org, org_session, form_data_ui, deploy_type_ui, default_location
