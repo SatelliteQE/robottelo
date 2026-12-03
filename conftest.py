@@ -5,7 +5,6 @@ import pytest
 pytest_plugins = [
     # Plugins
     'pytest_plugins.auto_vault',
-    'pytest_plugins.disable_rp_params',
     'pytest_plugins.external_logging',
     'pytest_plugins.fixture_markers',
     'pytest_plugins.infra_dependent_markers',
@@ -16,7 +15,6 @@ pytest_plugins = [
     'pytest_plugins.markers',
     'pytest_plugins.metadata_markers',
     'pytest_plugins.settings_skip',
-    'pytest_plugins.rerun_rp.rerun_rp',
     'pytest_plugins.fspath_plugins',
     'pytest_plugins.factory_collection',
     'pytest_plugins.requirements.update_requirements',
@@ -54,6 +52,7 @@ pytest_plugins = [
     'pytest_fixtures.component.leapp_client',
     'pytest_fixtures.component.maintain',
     'pytest_fixtures.component.mcp',
+    'pytest_fixtures.component.notifications',
     'pytest_fixtures.component.os',
     'pytest_fixtures.component.oscap',
     'pytest_fixtures.component.partition_table',

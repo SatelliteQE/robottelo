@@ -6,7 +6,7 @@
 
 :CaseComponent: SatelliteMaintain
 
-:Team: Rocket
+:Team: Platform
 
 :CaseImportance: Critical
 
@@ -182,6 +182,8 @@ def test_positive_update_capsule_with_hammer(module_capsule_configured, target_s
     :expectedresults: Hammer is installed on capsule, and Capsule upgrade works successfully.
 
     :verifies: SAT-31371
+
+    :BlockedBy: SAT-52557
 
     :customerscenario: true
 

@@ -6,6 +6,9 @@ ROBOTTELO:
   VERBOSITY: debug
   # Directory for temporary files
   TMP_DIR: /var/tmp
+  # Collect a sosreport at the end of each pytest run
+  # Override with ROBOTTELO_robottelo__sosreport_enabled=false
+  SOSREPORT_ENABLED: true
 
   # - The URL of container hosting repos on SatLab
   # Example url - http://<container_hostname_or_ip>:<port>
@@ -15,7 +18,7 @@ ROBOTTELO:
   RUN_ONE_DATAPOINT: false
   # Satellite version supported by this branch
   # UNDR version is used for some URL composition
-  SATELLITE_VERSION: "6.20"
+  SATELLITE_VERSION: "6.21"
   # Update non-ga versions with each release
   SAT_NON_GA_VERSIONS:
     - '6.16'

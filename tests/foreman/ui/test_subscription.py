@@ -124,11 +124,14 @@ def test_positive_access_with_non_admin_user_without_manifest(test_name, target_
         {
             'Katello::Subscription': [
                 'view_subscriptions',
-                'manage_subscription_allocations',
                 'import_manifest',
                 'delete_manifest',
             ],
-            'Organization': ['view_organizations', 'edit_organizations'],
+            'Organization': [
+                'view_organizations',
+                'edit_organizations',
+                'manage_subscription_allocations',
+            ],
         },
     )
     user_password = gen_string('alphanumeric')
@@ -265,11 +268,11 @@ def test_select_customizable_columns_uncheck_and_checks_all_checkboxes(
             ignore_error_messages=['Danger alert: Katello::Errors::UpstreamConsumerNotFound'],
         )
         headers = session.subscription.filter_columns(checkbox_dict)
-        assert headers == ('Select all rows', 'Name')
+        assert headers == ['Name']
         time.sleep(3)
         checkbox_dict.update((k, True) for k in checkbox_dict)
         col = session.subscription.filter_columns(checkbox_dict)
-        checkbox_dict.update({'Select all rows': '', 'Name': ''})
+        checkbox_dict.update({'Name': ''})
         assert set(col) == set(checkbox_dict)
 
 
@@ -380,7 +383,7 @@ def test_positive_populate_future_date_subcription(
         # Get subscription Start Date and compare with current date
         subscriptions = session.subscription.read_subscriptions()
         if not any(
-            datetime.strptime(sub['Start date'], '%b %d, %Y').date() > current_date
+            datetime.strptime(sub['Start date'], '%B %d, %Y at %I:%M %p').date() > current_date
             for sub in subscriptions
         ):
             raise AssertionError('Subscription start date is not in the future')

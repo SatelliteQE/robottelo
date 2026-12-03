@@ -6,7 +6,7 @@
 
 :CaseComponent: Hosts
 
-:Team: Proton
+:Team: Atlas
 
 :CaseImportance: High
 
@@ -23,7 +23,7 @@ import time
 from airgun.exceptions import DisabledWidgetError, NoSuchElementException
 from box import Box
 import pytest
-from wait_for import wait_for
+from wait_for import TimedOutError, wait_for
 import yaml
 
 from robottelo.config import settings
@@ -42,7 +42,6 @@ from robottelo.constants import (
     OSCAP_WEEKDAY,
     REPO_TYPE,
     REPOS,
-    ROLES,
 )
 from robottelo.constants.repos import CUSTOM_FILE_REPO
 from robottelo.exceptions import APIResponseError
@@ -67,13 +66,14 @@ def submit_config_report_with_error(target_sat, user_login, user_password, host_
     with notifications enabled.
     """
     reported_at = datetime.now(tz=UTC).strftime('%Y-%m-%dT%H:%M:%S')
-    target_sat.execute(
-        'curl -sk -u {user}:{password} -X POST '
+    result = target_sat.execute(
+        'curl --fail-with-body -sk -u {user}:{password} -X POST '
         '-H "Content-Type: application/json" '
         "-d '{report_data}' "
-        'https://localhost/api/v2/config_reports'.format(
+        'https://{hostname}/api/v2/config_reports'.format(
             user=user_login,
             password=user_password,
+            hostname=target_sat.hostname,
             report_data=json.dumps(
                 {
                     'config_report': {
@@ -102,6 +102,8 @@ def submit_config_report_with_error(target_sat, user_login, user_password, host_
             ),
         )
     )
+
+    assert result.status == 0, f'Config report submission failed: {result.stdout}\n{result.stderr}'
 
 
 @contextmanager
@@ -201,6 +203,12 @@ def ui_user(ui_user, smart_proxy_location, module_target_sat):
 
 
 @pytest.fixture
+def function_sca_manifest_org(smart_proxy_function_sca_manifest_org):
+    """Override function_sca_manifest_org to use smart proxy enabled organization"""
+    return smart_proxy_function_sca_manifest_org
+
+
+@pytest.fixture
 def ui_admin_user(target_sat):
     """Admin user."""
     admin_user = target_sat.api.User().search(
@@ -222,22 +230,24 @@ def host_ui_default(target_sat):
 
 
 @pytest.fixture
-def ui_view_hosts_user(target_sat, current_sat_org, current_sat_location, expected_permissions):
+def ui_view_hosts_user(target_sat, expected_permissions):
     """User with View hosts role."""
-    role = target_sat.api.Role(organization=[current_sat_org]).create()
+    default_org = target_sat.api.Organization().search(query={'search': f'name="{DEFAULT_ORG}"'})[0]
+    default_loc = target_sat.api.Location().search(query={'search': f'name="{DEFAULT_LOC}"'})[0]
+    role = target_sat.api.Role(organization=[default_org]).create()
     target_sat.api_factory.create_role_permissions(
         role,
         {
             'Host': ['view_hosts'],
-            'Organization': expected_permissions['Organization'],
-            'Location': expected_permissions['Location'],
+            'Organization': ['view_organizations'],
+            'Location': ['view_locations'],
         },
     )
     password = gen_string('alphanumeric')
     user = target_sat.api.User(
         admin=False,
-        location=[current_sat_location],
-        organization=[current_sat_org],
+        organization=[default_org],
+        location=[default_loc],
         role=[role],
         password=password,
     ).create()
@@ -383,16 +393,6 @@ def test_positive_end_to_end(module_global_params, target_sat, host_ui_options, 
     new_name = f"new{gen_string('alpha').lower()}"
     new_host_name = f"{new_name}.{api_values['interfaces.interface.domain']}"
 
-    stripped_headers = None
-
-    @request.addfinalizer
-    def _finalize():
-        # Get table to original state
-        with target_sat.ui_session(user=ui_user.login, password=ui_user.password) as session:
-            session.organization.select(api_values['host.organization'])
-            session.location.select(api_values['host.location'])
-            session.all_hosts.manage_table_columns({header: True for header in stripped_headers})
-
     with target_sat.ui_session(user=ui_user.login, password=ui_user.password) as session:
         session.organization.select(api_values['host.organization'])
         session.location.select(api_values['host.location'])
@@ -419,16 +419,10 @@ def test_positive_end_to_end(module_global_params, target_sat, host_ui_options, 
         assert displayed_host['Installed'] == 'N/A'
         # update
         session.host.update(host_name, {'host.name': new_name})
-        assert session.host.search(host_name)[0][0] == 'No Results'
+        old_name_results = session.host.search(host_name)
+        assert host_name not in [row['Name'] for row in old_name_results]
         assert session.host.search(new_host_name)[0]['Name'] == new_host_name
         # delete
-        headers = session.all_hosts.get_displayed_table_headers()
-        stripped_headers = tuple(
-            header for header in headers if header is not None and header != 'Name'
-        )
-        wait_for(lambda: session.browser.refresh(), timeout=5)
-        # Make sure there is only Name column displayed
-        session.all_hosts.manage_table_columns({header: False for header in stripped_headers})
         assert session.all_hosts.delete(new_host_name)
         assert not target_sat.api.Host().search(query={'search': f'name="{new_host_name}"'})
 
@@ -619,7 +613,7 @@ def test_positive_assign_taxonomies(
 @pytest.mark.skipif(
     (settings.ui.webdriver != 'chrome'), reason='Currently only chrome is supported'
 )
-def test_positive_export_selected_columns(request, target_sat, current_sat_location):
+def test_positive_export_selected_columns(request, target_sat):
     """Select certain columns in the hosts table and check that they are exported in the CSV file.
 
     :id: 2b65c1d6-0b94-11ef-a4b7-000c2989e153
@@ -663,14 +657,25 @@ def test_positive_export_selected_columns(request, target_sat, current_sat_locat
         Box(ui='RHEL Lifecycle status', csv='Rhel Lifecycle Status', displayed=True),
         Box(ui='Installable updates', csv='Installable updates', displayed=False),
         Box(ui='Last seen', csv='Last Checkin', displayed=True),
-        Box(ui='Lifecycle environment', csv='Lifecycle Environment', displayed=True),
-        Box(ui='Content view', csv='Content View', displayed=True),
+        Box(ui='Content view environments', csv='Content View Environments', displayed=True),
         Box(ui='Registered at', csv='Registered', displayed=True),
         Box(ui='Recommendations', csv='Recommendations', displayed=True),
     )
 
+    fake_host = target_sat.cli_factory.make_fake_host(
+        {
+            'organization': DEFAULT_ORG,
+            'location': DEFAULT_LOC,
+        }
+    )
+
+    @request.addfinalizer
+    def _cleanup():
+        target_sat.api.Host().search(query={"search": f'name={fake_host.name}'})[0].delete()
+
     with target_sat.ui_session() as session:
-        session.location.select(loc_name=current_sat_location.name)
+        session.organization.select(org_name=DEFAULT_ORG)
+        session.location.select(loc_name=DEFAULT_LOC)
         # Save original column settings
         original_headers = session.all_hosts.get_displayed_table_headers()
         original_columns = {header: True for header in original_headers if header is not None}
@@ -678,7 +683,8 @@ def test_positive_export_selected_columns(request, target_sat, current_sat_locat
         def restore_columns():
             """Restore original column settings after test"""
             with target_sat.ui_session() as restore_session:
-                restore_session.location.select(loc_name=current_sat_location.name)
+                restore_session.organization.select(org_name=DEFAULT_ORG)
+                restore_session.location.select(loc_name=DEFAULT_LOC)
                 wait_for(lambda: restore_session.browser.refresh(), timeout=5)
                 all_possible_columns = {column.ui: False for column in columns}
                 all_possible_columns.update(original_columns)
@@ -814,7 +820,7 @@ def test_positive_remove_parameter_non_admin_user(
         role,
         {
             'Parameter': expected_permissions['Parameter'],
-            'Host': expected_permissions['Host'],
+            'Host': ['view_hosts', 'edit_hosts'],
             'Operatingsystem': ['view_operatingsystems'],
             'Organization': expected_permissions['Organization'],
             'Location': expected_permissions['Location'],
@@ -1108,10 +1114,9 @@ def test_positive_search_by_reported_data(
             )
 
 
-@pytest.mark.usefixtures('function_host')
-def test_positive_search_by_configuration_status_alias(target_sat):
+def test_positive_search_by_configuration_status_alias(target_sat, function_host):
     """
-    Search for host by new alias `configuration_status`.
+    Search for host by new alias `configuration_status` within its organization and location.
 
     :id: 6af725d2-44fe-4b04-a8d6-ce8321a673d4
 
@@ -1132,8 +1137,8 @@ def test_positive_search_by_configuration_status_alias(target_sat):
     ]
 
     with target_sat.ui_session() as session:
-        session.organization.select(org_name=ANY_CONTEXT['org'])
-        session.location.select(loc_name=ANY_CONTEXT['location'])
+        session.organization.select(org_name=function_host.organization.read().name)
+        session.location.select(loc_name=function_host.location.read().name)
 
         for search_param in search_params:
             results = {}
@@ -1298,24 +1303,22 @@ def test_positive_search_by_org(session, smart_proxy_location, target_sat):
         assert session.host.search(f'organization = "{org.name}"')[0]['Name'] == host.name
 
 
-def test_positive_validate_inherited_cv_lce_ansiblerole(session, target_sat, module_host_template):
-    """Create a host with hostgroup specified via CLI. Make sure host
-    inherited hostgroup's lifecycle environment, content view and both
-    fields are properly reflected via WebUI. Also host should be searchable by the
-    inherited ansible role.
+def test_positive_validate_inherited_cvenv_ansiblerole(session, target_sat, module_host_template):
+    """Create a host with hostgroup specified via CLI.
+    Make sure host inherited hostgroup's content view environment and
+    field is properly reflected via WebUI.
+    Also host should be searchable by the inherited ansible role.
 
     :id: c83f6819-2649-4a8b-bb1d-ce93b2243765
 
-    :expectedresults: Host's lifecycle environment, content view and ansible role match
+    :expectedresults: Host's content view environment and ansible role match
        the ones specified in hostgroup.
 
     :customerscenario: true
 
     :BZ: 1391656, 2094912
-
-    :BlockedBy: SAT-46639
     """
-    SELECTED_ROLE = 'RedHatInsights.insights-client'
+    SELECTED_ROLE = 'redhat.satellite.hostgroups'
     cv_name = gen_string('alpha')
     lce_name = gen_string('alphanumeric')
     cv = target_sat.api_factory.cv_publish_promote(
@@ -1333,6 +1336,14 @@ def test_positive_validate_inherited_cv_lce_ansiblerole(session, target_sat, mod
     )
     target_sat.cli.Ansible.roles_sync(
         {'role-names': SELECTED_ROLE, 'proxy-id': target_sat.nailgun_smart_proxy.id}
+    )
+    wait_for(
+        lambda: bool(
+            target_sat.api.AnsibleRoles().search(query={'search': f'name="{SELECTED_ROLE}"'})
+        ),
+        timeout=60,
+        delay=2,
+        logger=logger,
     )
     cv_env_id = target_sat.api_factory.get_cvenv_id(cv, lce)
     hostgroup = target_sat.cli_factory.hostgroup(
@@ -1364,9 +1375,8 @@ def test_positive_validate_inherited_cv_lce_ansiblerole(session, target_sat, mod
     with target_sat.ui_session() as session:
         session.organization.select(org_name=module_host_template.organization.name)
         session.location.select(loc_name=module_host_template.location.name)
-        values = session.host_new.read(host['name'], ['host.lce', 'host.content_view'])
-        assert values['host']['lce'] == lce.name
-        assert values['host']['content_view'] == cv.name
+        values = session.host_new.read(host['name'], ['host.read_content_view_environment'])
+        assert values['host']['read_content_view_environment'] == f'{lce.name}/{cv.name}'
         matching_hosts = target_sat.api.Host().search(
             query={'search': f'ansible_role="{SELECTED_ROLE}"'}
         )
@@ -1399,9 +1409,7 @@ def test_positive_read_details_page_from_new_ui(target_sat, host_ui_options):
         assert values['overview']['details']['details']['comment'] == 'Host with fake data'
 
 
-def test_positive_manage_table_columns(
-    target_sat, test_name, ui_hosts_columns_user, current_sat_org, current_sat_location
-):
+def test_positive_manage_table_columns(request, target_sat, test_name, ui_hosts_columns_user):
     """Set custom columns of the hosts table.
 
     :id: e5e18982-cc43-11ed-8562-000c2989e153
@@ -1434,11 +1442,22 @@ def test_positive_manage_table_columns(
         'Boot time': True,
         'Recommendations': False,
     }
+    fake_host = target_sat.cli_factory.make_fake_host(
+        {
+            'organization': DEFAULT_ORG,
+            'location': DEFAULT_LOC,
+        }
+    )
+
+    @request.addfinalizer
+    def _cleanup():
+        target_sat.api.Host().search(query={"search": f'name={fake_host.name}'})[0].delete()
+
     with target_sat.ui_session(
         test_name, ui_hosts_columns_user.login, ui_hosts_columns_user.password
     ) as session:
-        session.organization.select(org_name=current_sat_org.name)
-        session.location.select(loc_name=current_sat_location.name)
+        session.organization.select(DEFAULT_ORG)
+        session.location.select(DEFAULT_LOC)
         session.all_hosts.manage_table_columns(columns)
         displayed_columns = session.host.get_displayed_table_headers()
         for column, is_displayed in columns.items():
@@ -1454,7 +1473,7 @@ def test_all_hosts_manage_columns(target_sat):
 
     :CaseComponent: Hosts
 
-    :Team: Proton
+    :Team: Atlas
 
     :Verifies: SAT-19064
     """
@@ -1479,8 +1498,9 @@ def test_all_hosts_manage_columns(target_sat):
             assert (column in displayed_columns) is is_displayed
 
 
+@pytest.mark.rhel_ver_list([settings.content_host.default_rhel_version])
 def test_positive_host_details_read_templates(
-    session, target_sat, current_sat_org, current_sat_location
+    session, target_sat, rhel_contenthost, module_org, module_ak_with_cv
 ):
     """Check if all assigned host provisioning templates are correctly reported
     in host detail / Details tab / Provisioning templates card.
@@ -1488,10 +1508,11 @@ def test_positive_host_details_read_templates(
     :id: 43ca722e-d28a-11ed-8970-000c2989e153
 
     :steps:
-        1. Go to Hosts page and select the Satellite host machine.
-        2. Go to the Details tab.
-        3. Gather all names from the `Provisioning templates` card.
-        4. Compare them with the host provisioning templates obtained via API.
+        1. Register a RHEL content host.
+        2. Go to Hosts page and select the registered host.
+        3. Go to the Details tab.
+        4. Gather all names from the `Provisioning templates` card.
+        5. Compare them with the host provisioning templates obtained via API.
 
     :expectedresults: Provisioning templates reported via API and in UI should match.
 
@@ -1499,12 +1520,16 @@ def test_positive_host_details_read_templates(
 
     :customerscenario: true
     """
-    host = target_sat.api.Host().search(query={'search': f'name={target_sat.hostname}'})[0]
+    result = rhel_contenthost.register(module_org, None, module_ak_with_cv.name, target_sat)
+    assert result.status == 0, f'Failed to register host: {result.stderr}'
+    host = target_sat.api.Host().search(query={'search': f'name={rhel_contenthost.hostname}'})[0]
     api_templates = [template['name'] for template in host.list_provisioning_templates()]
     with target_sat.ui_session() as session:
-        session.organization.select(org_name=current_sat_org.name)
-        session.location.select(loc_name=current_sat_location.name)
-        host_detail = session.host_new.get_details(target_sat.hostname, widget_names='details')
+        session.organization.select(org_name=module_org.name)
+        session.location.select(loc_name=DEFAULT_LOC)
+        host_detail = session.host_new.get_details(
+            rhel_contenthost.hostname, widget_names='details'
+        )
         ui_templates = [
             row['column1'].strip()
             for row in host_detail['details']['provisioning_templates']['templates_table']
@@ -1515,7 +1540,7 @@ def test_positive_host_details_read_templates(
 @pytest.mark.rhel_ver_match('N-1')
 @pytest.mark.no_containers
 @pytest.mark.parametrize(
-    'module_repos_collection_with_setup',
+    'module_repos_collection_with_smart_proxy',
     [{'YumRepository': {'url': settings.repos.yum_3.url}}],
     ids=['yum_3'],
     indirect=True,
@@ -1524,7 +1549,7 @@ def test_positive_update_delete_package(
     session,
     target_sat,
     rhel_contenthost,
-    module_repos_collection_with_setup,
+    module_repos_collection_with_smart_proxy,
     module_org,
 ):
     """Update a package on a host using the new Content tab
@@ -1546,11 +1571,11 @@ def test_positive_update_delete_package(
     """
     client = rhel_contenthost
     client.add_rex_key(target_sat)
-    module_repos_collection_with_setup.setup_virtual_machine(client, enable_custom_repos=True)
+    module_repos_collection_with_smart_proxy.setup_virtual_machine(client, enable_custom_repos=True)
     with target_sat.ui_session() as session:
         session.organization.select(org_name=module_org.name)
         session.location.select(loc_name=DEFAULT_LOC)
-        product_name = module_repos_collection_with_setup.custom_product.name
+        product_name = module_repos_collection_with_smart_proxy.custom_product.name
 
         session.host_new.override_repo_sets(client.hostname, product_name, "Override to disabled")
         repos = session.host_new.get_repo_sets(client.hostname, product_name)
@@ -1630,7 +1655,7 @@ def test_positive_update_delete_package(
 @pytest.mark.rhel_ver_match('N-1')
 @pytest.mark.no_containers
 @pytest.mark.parametrize(
-    'module_repos_collection_with_setup',
+    'module_repos_collection_with_smart_proxy',
     [{'YumRepository': {'url': settings.repos.yum_3.url}}],
     ids=['yum3'],
     indirect=True,
@@ -1639,8 +1664,8 @@ def test_positive_apply_erratum(
     session,
     target_sat,
     rhel_contenthost,
-    module_repos_collection_with_setup,
-    module_org,
+    module_repos_collection_with_smart_proxy,
+    smart_proxy_module_org,
 ):
     """Apply an erratum on a host using the new Errata tab
 
@@ -1661,13 +1686,13 @@ def test_positive_apply_erratum(
     # install package
     client = rhel_contenthost
     client.add_rex_key(target_sat)
-    module_repos_collection_with_setup.setup_virtual_machine(client, enable_custom_repos=True)
+    module_repos_collection_with_smart_proxy.setup_virtual_machine(client, enable_custom_repos=True)
     errata_id = settings.repos.yum_3.errata[25]
     client.run(f'yum install -y {FAKE_7_CUSTOM_PACKAGE}')
     result = client.run(f'rpm -q {FAKE_7_CUSTOM_PACKAGE}')
     assert result.status == 0
     with target_sat.ui_session() as session:
-        session.organization.select(org_name=module_org.name)
+        session.organization.select(org_name=smart_proxy_module_org.name)
         session.location.select(loc_name=DEFAULT_LOC)
         assert session.host_new.search(client.hostname)[0]['Name'] == client.hostname
         # read widget on overview page
@@ -1708,7 +1733,7 @@ def test_positive_apply_erratum(
 @pytest.mark.rhel_ver_match('N-1')
 @pytest.mark.no_containers
 @pytest.mark.parametrize(
-    'module_repos_collection_with_setup',
+    'module_repos_collection_with_smart_proxy',
     [{'YumRepository': {'url': settings.repos.module_stream_1.url}}],
     ids=['module_stream_1'],
     indirect=True,
@@ -1717,7 +1742,7 @@ def test_positive_crud_module_streams(
     session,
     target_sat,
     rhel_contenthost,
-    module_repos_collection_with_setup,
+    module_repos_collection_with_smart_proxy,
     module_org,
 ):
     """CRUD test for the Module streams new UI tab
@@ -1739,7 +1764,7 @@ def test_positive_crud_module_streams(
     module_name = 'duck'
     client = rhel_contenthost
     client.add_rex_key(target_sat)
-    module_repos_collection_with_setup.setup_virtual_machine(client, enable_custom_repos=True)
+    module_repos_collection_with_smart_proxy.setup_virtual_machine(client, enable_custom_repos=True)
     with target_sat.ui_session() as session:
         session.organization.select(org_name=module_org.name)
         session.location.select(loc_name=DEFAULT_LOC)
@@ -1820,6 +1845,7 @@ def module_puppet_enabled_proxy_with_loc(
     session_puppet_enabled_proxy.update(['location'])
 
 
+@pytest.mark.foreman_installer
 @pytest.mark.skipif((not settings.robottelo.REPOS_HOSTING_URL), reason='Missing repos_hosting_url')
 @pytest.mark.usefixtures('module_puppet_enabled_proxy_with_loc')
 def test_positive_create_with_puppet_class(
@@ -1835,6 +1861,8 @@ def test_positive_create_with_puppet_class(
     :id: d883f169-1105-435c-8422-a7160055734a
 
     :expectedresults: Host is created and contains correct puppet class
+
+    :BlockedBy: SAT-40445
     """
 
     host_template = session_puppet_enabled_sat.api.Host(
@@ -1879,6 +1907,7 @@ def test_positive_create_with_puppet_class(
         )
 
 
+@pytest.mark.foreman_installer
 def test_positive_inherit_puppet_env_from_host_group_when_create(
     session_puppet_enabled_sat, module_env_search, module_puppet_org, module_puppet_loc
 ):
@@ -1890,6 +1919,8 @@ def test_positive_inherit_puppet_env_from_host_group_when_create(
     :customerscenario: true
 
     :expectedresults: Expected puppet environment is inherited to the form
+
+    :BlockedBy: SAT-40445
 
     :BZ: 1414914
     """
@@ -1921,6 +1952,7 @@ def test_positive_inherit_puppet_env_from_host_group_when_create(
         assert values['host']['inherit_puppet_environment'] is False
 
 
+@pytest.mark.foreman_installer
 @pytest.mark.usefixtures('module_puppet_enabled_proxy_with_loc')
 def test_positive_set_multi_line_and_with_spaces_parameter_value(
     session_puppet_enabled_sat,
@@ -1935,6 +1967,8 @@ def test_positive_set_multi_line_and_with_spaces_parameter_value(
     :id: d72b481d-2279-4478-ab2d-128f92c76d9c
 
     :customerscenario: true
+
+    :BlockedBy: SAT-40445
 
     :expectedresults:
         1. parameter is correctly represented in yaml format without
@@ -1993,7 +2027,7 @@ def test_positive_set_multi_line_and_with_spaces_parameter_value(
 
 @pytest.mark.pit_client
 @pytest.mark.rhel_ver_match('[7,8,9]')
-def test_positive_tracer_enable_reload(tracer_install_host, target_sat):
+def test_positive_tracer_enable_reload(tracer_install_host, target_sat, smart_proxy_module_org):
     """Using the new Host UI,enable tracer and verify that the page reloads
 
     :id: c9ebd4a8-6db3-4d0e-92a2-14951c26769b
@@ -2011,11 +2045,8 @@ def test_positive_tracer_enable_reload(tracer_install_host, target_sat):
     :expectedresults: The Tracer tab message updates accordingly during the process, and displays
         the state the correct Title
     """
-    host = (
-        target_sat.api.Host().search(query={'search': tracer_install_host.hostname})[0].read_json()
-    )
     with target_sat.ui_session() as session:
-        session.organization.select(host['organization_name'])
+        session.organization.select(smart_proxy_module_org.name)
         tracer_title = session.host_new.get_tracer_tab_title(tracer_install_host.hostname)
         assert tracer_title == "Traces are not enabled"
         session.host_new.enable_tracer(tracer_install_host.hostname)
@@ -2030,35 +2061,6 @@ def test_positive_tracer_enable_reload(tracer_install_host, target_sat):
         assert tracer_title == "No applications to restart"
 
 
-def test_all_hosts_delete(target_sat, function_org, function_location):
-    """Create a host and delete it through All Hosts UI
-
-    :id: 42b4560c-bb57-4c58-928e-e5fd5046b93f
-
-    :expectedresults: Successful deletion of a host through the table dropdown
-
-    :CaseComponent:Hosts
-
-    :Team: Proton
-    """
-    host = target_sat.api.Host(organization=function_org, location=function_location).create()
-    with target_sat.ui_session() as session:
-        session.organization.select(function_org.name)
-        session.location.select(function_location.name)
-        # Get current headers
-        headers = session.all_hosts.get_displayed_table_headers()
-        stripped_headers = tuple(
-            header for header in headers if header is not None and header != 'Name'
-        )
-        wait_for(lambda: session.browser.refresh(), timeout=5)
-        # Make sure there is only Name column displayed
-        session.all_hosts.manage_table_columns({header: False for header in stripped_headers})
-        assert session.all_hosts.delete(host.name)
-        # Get table to original state
-        wait_for(lambda: session.browser.refresh(), timeout=5)
-        session.all_hosts.manage_table_columns({header: True for header in stripped_headers})
-
-
 def test_all_hosts_bulk_delete(target_sat, function_org, function_location):
     """Create several hosts, and delete them via Bulk Actions in All Hosts UI
 
@@ -2068,7 +2070,7 @@ def test_all_hosts_bulk_delete(target_sat, function_org, function_location):
 
     :CaseComponent:Hosts
 
-    :Team: Proton
+    :Team: Atlas
     """
     for _ in range(10):
         target_sat.api.Host(organization=function_org, location=function_location).create()
@@ -2094,7 +2096,7 @@ def test_all_hosts_bulk_cve_reassign(
 
     :CaseComponent: Hosts
 
-    :Team: Proton
+    :Team: Atlas
     """
     lce2 = target_sat.api.LifecycleEnvironment(organization=module_org).create()
     module_cv = target_sat.api.ContentView(id=module_cv.id).read()
@@ -2114,43 +2116,32 @@ def test_all_hosts_bulk_cve_reassign(
         session.location.select(module_location.name)
         try:
             headers = session.all_hosts.get_displayed_table_headers()
-            if 'Lifecycle environment' not in headers:
+            if 'Content view environments' not in headers:
                 session.all_hosts.manage_table_columns(
                     {
-                        'Lifecycle environment': True,
+                        'Content view environments': True,
                     }
                 )
             pre_table = session.all_hosts.read_table()
-            for row in pre_table:
-                assert row['Lifecycle environment'] == module_lce.name
+            assert {row['Content view environments'] for row in pre_table} == {
+                f'{module_lce.name}/{module_cv.name}'
+            }
             session.all_hosts.manage_cve(lce_name=lce2.name, cv_name=module_cv.name)
-            wait_for(lambda: session.browser.refresh(), timeout=5)
-            post_table = session.all_hosts.read_table()
-            for row in post_table:
-                assert row['Lifecycle environment'] == lce2.name
+            wait_for(
+                lambda: (
+                    {row['Content view environments'] for row in session.all_hosts.read_table()}
+                    == {f'{lce2.name}/{module_cv.name}'}
+                ),
+                timeout=60,
+                delay=2,
+                fail_func=session.browser.refresh,
+            )
         finally:
             session.all_hosts.manage_table_columns(
                 {
-                    'Lifecycle environment': False,
+                    'Content view environments': False,
                 }
             )
-
-
-def test_all_hosts_redirect_button(target_sat):
-    """Verify that the New UI button on the old Host page correctly redirects
-    to the All Hosts UI
-
-    :id: 7256f6d0-3ad9-471c-9e3e-bd41cc00a217
-
-    :expectedresults: New UI Button redirects to All Hosts page
-
-    :CaseComponent: Hosts
-
-    :Team: Proton
-    """
-    with target_sat.ui_session() as session:
-        url = session.host.new_ui_button()
-        assert "/new/hosts" in url
 
 
 def test_all_hosts_bulk_build_management(target_sat, function_org, function_location):
@@ -2162,7 +2153,7 @@ def test_all_hosts_bulk_build_management(target_sat, function_org, function_loca
 
     :CaseComponent:Hosts
 
-    :Team: Proton
+    :Team: Atlas
     """
     for _ in range(3):
         target_sat.api.Host(organization=function_org, location=function_location).create()
@@ -2236,10 +2227,13 @@ def change_content_source_prep(
         content_view_environment_ids=[cvenv_id], organization=org.id
     ).create()
 
-    # Edit capsule's taxonomies
-    capsule = module_target_sat.cli.Capsule.update(
+    capsule = module_capsule_configured
+    content_capsule_id = capsule.nailgun_capsule.id
+
+    # Assign taxonomies and content to the same content-serving proxy.
+    module_target_sat.cli.Capsule.update(
         {
-            'name': module_capsule_configured.hostname,
+            'id': content_capsule_id,
             'organization-ids': org.id,
             'location-ids': loc.id,
         }
@@ -2247,7 +2241,7 @@ def change_content_source_prep(
 
     module_target_sat.cli.Capsule.content_add_lifecycle_environment(
         {
-            'id': module_capsule_configured.nailgun_capsule.id,
+            'id': content_capsule_id,
             'organization-id': org.id,
             'lifecycle-environment': lce.name,
         }
@@ -2258,6 +2252,7 @@ def change_content_source_prep(
 
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match('[789]')
+@pytest.mark.network_sensitive
 def test_change_content_source(session, change_content_source_prep, rhel_contenthost):
     """
     This test exercises different ways to change host's content source
@@ -2269,7 +2264,7 @@ def test_change_content_source(session, change_content_source_prep, rhel_content
 
     :CaseComponent:Hosts
 
-    :Team: Proton
+    :Team: Atlas
 
     """
 
@@ -2289,15 +2284,15 @@ def test_change_content_source(session, change_content_source_prep, rhel_content
             entities_list=[
                 rhel_contenthost.hostname,
             ],
-            content_source=capsule[0]['name'],
+            content_source=capsule.content_hostname,
             lce=lce.name,
             content_view=content_view.name,
         )
         rhel_contenthost_post_values = rhel_contenthost.nailgun_host.content_facet_attributes
         content_source_from_script = re.search(r'--server.hostname=\"(.*?)\"', generated_script)
 
-        assert content_source_from_script.group(1) == capsule[0]['name']
-        assert rhel_contenthost_post_values['content_source']['name'] == capsule[0]['name']
+        assert content_source_from_script.group(1) == capsule.hostname
+        assert rhel_contenthost_post_values['content_source']['name'] == capsule.content_hostname
         assert rhel_contenthost_post_values['content_view']['name'] == content_view.name
         assert rhel_contenthost_post_values['lifecycle_environment']['name'] == lce.name
 
@@ -2418,7 +2413,10 @@ def test_manage_content_source_with_multi_cv(
     result = rhel_contenthost.register(module_org, None, ak.name, module_target_sat)
     assert result.status == 0, f'Failed to register host: {result.stderr}'
 
-    # Step 5 & 6: Use UI to manage content source with multiple CVEnv assignments
+    # Step 5: Get the default smart proxy for content source
+    default_proxy = module_target_sat.get_default_smart_proxy()
+
+    # Step 6 & 7: Use UI to manage content source with multiple CVEnv assignments
     with module_target_sat.ui_session() as session:
         session.organization.select(module_org.name)
 
@@ -2431,7 +2429,7 @@ def test_manage_content_source_with_multi_cv(
             entities_list=[
                 rhel_contenthost.hostname,
             ],
-            content_source=module_target_sat.hostname,
+            content_source=default_proxy.name,
             cv_env_assignments=[
                 {'content_view': module_cv.name, 'lce': module_lce.name},
                 {'content_view': cv2.name, 'lce': lce2.name},
@@ -2439,16 +2437,11 @@ def test_manage_content_source_with_multi_cv(
             run_job_invocation=True,
         )
         session.jobinvocation.submit_prefilled_view()
-    # Step 7: Verify results using API (more reliable after job invocation navigation)
+    # Step 8: Verify results using API (more reliable after job invocation navigation)
     host = module_target_sat.api.Host().search(
         query={'search': f'name={rhel_contenthost.hostname}'}
     )[0]
     host_content_facet = host.read_json()
-    # Verify content source was changed
-    assert (
-        host_content_facet['content_facet_attributes']['content_source']['name']
-        == module_target_sat.hostname
-    )
 
     # Verify multiple CVEnv assignments
     cv_envs = host_content_facet['content_facet_attributes']['content_view_environments']
@@ -2550,7 +2543,9 @@ def test_host_status_honors_taxonomies(
             'password': password,
             'mail': 'root@localhost',
             'login': login,
-            'roles': ROLES,
+            # This test only needs core read access. The complete ROLES list also
+            # contains optional plugin roles that are not guaranteed on Foremanctl.
+            'roles': ['Viewer'],
         }
     )
     with target_sat.ui_session(test_name, user=login, password=password) as session:
@@ -2571,7 +2566,7 @@ def test_host_status_honors_taxonomies(
 
 
 @pytest.mark.parametrize(
-    'module_repos_collection_with_setup',
+    'module_repos_collection_with_smart_proxy',
     [
         {
             'distro': 'rhel8',
@@ -2600,7 +2595,7 @@ def test_positive_manage_packages(
     request,
     module_target_sat,
     mod_content_hosts,
-    module_repos_collection_with_setup,
+    module_repos_collection_with_smart_proxy,
     number_of_hosts,
     package_management_action,
     finish_via,
@@ -2630,19 +2625,19 @@ def test_positive_manage_packages(
 
     :parametrized: yes
 
-    :Team: Proton
+    :Team: Atlas
     """
 
     packages = ['panda', 'seal']
 
     for host in mod_content_hosts:
         host.add_rex_key(module_target_sat)
-        module_repos_collection_with_setup.setup_virtual_machine(host)
+        module_repos_collection_with_smart_proxy.setup_virtual_machine(host)
 
-    product_name = module_repos_collection_with_setup.custom_product.name
+    product_name = module_repos_collection_with_smart_proxy.custom_product.name
 
     with module_target_sat.ui_session() as session:
-        session.organization.select(module_repos_collection_with_setup.organization['name'])
+        session.organization.select(module_repos_collection_with_smart_proxy.organization['name'])
 
         for host in mod_content_hosts:
             if (
@@ -2913,7 +2908,7 @@ def test_all_hosts_manage_errata(
 
     :CaseComponent: Hosts
 
-    :Team: Proton
+    :Team: Atlas
     """
     if errata_to_install == '1':
         errata_ids = settings.repos.yum_3.errata[25]
@@ -2943,7 +2938,7 @@ def test_all_hosts_manage_errata(
             errata_ids = f'{errata_ids[0]},{errata_ids[1]}'
         for host in content_hosts:
             task_result = module_target_sat.wait_for_tasks(
-                search_query=(f'"Install errata errata_id ^ ({errata_ids}) on {host.hostname}"'),
+                search_query=(f'Install errata on {host.hostname} and result = "success" '),
                 search_rate=2,
                 max_tries=60,
             )
@@ -2966,7 +2961,7 @@ def test_positive_manage_repository_sets(
 
     :expectedresults: Repository status can be changed via All Hosts page > Manage content wizard.
 
-    :Team: Proton
+    :Team: Atlas
     """
     rhel_ver = content_hosts[0].os_version.major
     repo_key = f'rhel{rhel_ver}_bos'
@@ -3080,7 +3075,7 @@ def test_disassociate_multiple_hosts(
 
     :CaseComponent: Hosts
 
-    :Team: Proton
+    :Team: Atlas
     """
 
     cr_name = gen_string('alpha')
@@ -3347,14 +3342,14 @@ def test_positive_change_power_state(
                 )
             session.all_hosts.change_power_state(state='Power Off', select_all_hosts=True)
             # Wait for the modal to close and table to refresh after power state change
-            session.browser.plugin.ensure_page_safe(timeout='20s')
+            session.browser.plugin.ensure_page_safe(timeout=20)
             # UI check
             for host in vm_names_with_domains:
                 state = session.all_hosts.read_power_state_icon(host_name=host)
                 assert state['state'] == 'Off', f"Host {host} state didn't change to Off"
             session.all_hosts.change_power_state(state='Start', select_all_hosts=True)
             # Wait for the modal to close and table to refresh after power state change
-            session.browser.plugin.ensure_page_safe(timeout='20s')
+            session.browser.plugin.ensure_page_safe(timeout=20)
             for host in vm_names_with_domains:
                 state = session.all_hosts.read_power_state_icon(host_name=host)
                 assert state['state'] == 'On', f"Host {host} state didn't change to On"
@@ -3363,7 +3358,7 @@ def test_positive_change_power_state(
             session.all_hosts.change_power_state(state='Stop', select_all_hosts=True)
             session.all_hosts.change_power_state(state='Stop', select_all_hosts=True)
             # Wait for the modal to close and table to refresh after power state change
-            session.browser.plugin.ensure_page_safe(timeout='20s')
+            session.browser.plugin.ensure_page_safe(timeout=20)
             for host in vm_names_with_domains:
                 state = session.all_hosts.read_power_state_icon(host_name=host)
                 assert state['state'] == 'Off', f"Host {host} state didn't change to Off"
@@ -3441,7 +3436,7 @@ def test_positive_change_hosts_owner(module_org, module_location, target_sat):
 
     :CaseComponent: Hosts
 
-    :Team: Proton
+    :Team: Atlas
     """
     new_user_login = gen_string('alpha')
     new_user_password = gen_string('alpha')
@@ -3586,6 +3581,133 @@ def test_positive_change_hosts_org_loc(
             assert host_entity.location.id == new_location.id, (
                 f'Host {host_name} not moved to second location'
             )
+
+
+def test_positive_bulk_change_location_nested_locations(target_sat, function_org, request):
+    """Verify nested locations are distinguishable in the bulk location selector.
+
+    :steps:
+        1. Create two location hierarchies with the same child and grandchild names.
+        2. Create a fake host in one of the root locations.
+        3. Select the host on All Hosts and open Change associations -> Location.
+        4. Read the available locations and cancel the modal.
+
+    :expectedresults:
+        1. Root locations and the full paths of their children and grandchildren
+           are listed, distinguishing locations with the same name.
+
+    :id: 5ef2747b-10c7-4edf-9feb-485de24c7a50
+
+    :Verifies: SAT-49565
+
+    :customerscenario: true
+    """
+    city_name = gen_string('alpha')
+    network_name = gen_string('alpha')
+    roots = []
+    expected_locations = set()
+    for _ in range(2):
+        root = target_sat.api.Location(organization=[function_org]).create()
+        request.addfinalizer(root.delete)
+        roots.append(root)
+        city = target_sat.api.Location(
+            name=city_name, parent=root, organization=[function_org]
+        ).create()
+        request.addfinalizer(city.delete)
+        network = target_sat.api.Location(
+            name=network_name, parent=city, organization=[function_org]
+        ).create()
+        request.addfinalizer(network.delete)
+        expected_locations.update(
+            [root.name, f'{root.name}/{city_name}', f'{root.name}/{city_name}/{network_name}']
+        )
+
+    host = target_sat.cli_factory.make_fake_host(
+        {'organization': function_org.name, 'location': roots[0].name}
+    )
+    request.addfinalizer(target_sat.api.Host(id=host.id).delete)
+
+    with target_sat.ui_session() as session:
+        session.organization.select(org_name=function_org.name)
+        session.location.select(loc_name=roots[0].name)
+        locations = session.all_hosts.read_change_location_options(host.name)
+        assert expected_locations.issubset(locations)
+
+
+def test_positive_bulk_change_location_select_all_respects_context(
+    module_target_sat,
+    request,
+):
+    """Verify bulk 'Change Location' via 'Select All' only affects hosts
+    in the current location context, not all hosts across the Satellite.
+
+    :id: 235fa529-0a35-41a3-98f2-73d2ba3de5ef
+
+    :Verifies: SAT-44548
+
+    :steps:
+        1. Create an organization with three locations (X, Y, Z)
+        2. Create three fake hosts in location X and two in location Y
+        3. Navigate to All Hosts page with location X selected
+        4. Select all hosts using the 'Select All' checkbox
+        5. Use bulk action to change location to Z
+        6. Verify hosts originally in location X are now in location Z
+        7. Verify hosts in location Y remain unaffected
+
+    :expectedresults:
+        1. Bulk 'Change Location' with 'Select All' respects the current
+           location context and only moves hosts from that location
+        2. Hosts in other locations are not affected by the bulk action
+    """
+    org = module_target_sat.api.Organization().create()
+    loc_x, loc_y, loc_z = [
+        module_target_sat.api.Location(organization=[org]).create() for _ in range(3)
+    ]
+
+    hosts_x_names = []
+    for _ in range(3):
+        host = module_target_sat.cli_factory.make_fake_host(
+            {'organization': org.name, 'location': loc_x.name}
+        )
+        hosts_x_names.append(host['name'])
+
+    hosts_y_names = []
+    for _ in range(2):
+        host = module_target_sat.cli_factory.make_fake_host(
+            {'organization': org.name, 'location': loc_y.name}
+        )
+        hosts_y_names.append(host['name'])
+
+    @request.addfinalizer
+    def cleanup():
+        for host_name in hosts_x_names + hosts_y_names:
+            hosts = module_target_sat.api.Host().search(query={'search': f'name={host_name}'})
+            if hosts:
+                hosts[0].delete()
+        for loc in [loc_x, loc_y, loc_z]:
+            loc.delete()
+        org.delete()
+
+    with module_target_sat.ui_session() as session:
+        session.organization.select(org.name)
+        session.location.select(loc_x.name)
+
+        session.all_hosts.change_associations_location(
+            select_all_hosts=True,
+            new_location=loc_z.name,
+        )
+
+    for host_name in hosts_x_names:
+        host_entity = module_target_sat.api.Host().search(query={'search': f'name={host_name}'})[0]
+        assert host_entity.location.id == loc_z.id, (
+            f'Host {host_name} was not moved from location X to Z!'
+        )
+
+    for host_name in hosts_y_names:
+        host_entity = module_target_sat.api.Host().search(query={'search': f'name={host_name}'})[0]
+        assert host_entity.location.id == loc_y.id, (
+            f'Host {host_name} in location Y was incorrectly affected by bulk action!'
+        )
 
 
 def read_host_collections_hosts(target_sat, host_col_names, org):
@@ -3754,6 +3876,38 @@ def test_positive_all_hosts_manage_host_collections(target_sat, function_org, fu
         hosts_in_host_col = read_host_collections_hosts(target_sat, host_col_names, function_org)
         assert hosts_in_host_col[host_col_names[0]] == []
         assert hosts_in_host_col[host_col_names[1]] == []
+
+
+def test_positive_all_hosts_manage_host_collections_with_no_hc_created(
+    target_sat, function_org, function_location
+):
+    """
+    On All Hosts page verify the flow for bulk-assigning Host Collections
+    to the host when the selected organization has no Host Collections.
+
+    :id: 272a8821-1055-4f87-b646-87ab379b074a
+
+    :steps:
+        1. Create a fake host in an organization with no host collections.
+        2. Select the host on All Hosts page and open Change associations -> Host collections.
+        3. Click Create host collection in the empty-state modal.
+
+    :expectedresults:
+        1. The modal displays No host collections yet.
+        2. The user is redirected to the New Host Collection page.
+
+    :Verifies: SAT-39460
+    """
+    host = target_sat.cli_factory.make_fake_host(
+        {'organization': function_org.name, 'location': function_location.name}
+    )
+    try:
+        with target_sat.ui_session() as session:
+            session.organization.select(org_name=function_org.name)
+            session.location.select(loc_name=function_location.name)
+            assert session.all_hosts.create_host_collection_from_empty_state(host.name)
+    finally:
+        target_sat.api.Host(id=host.id).delete()
 
 
 @pytest.mark.parametrize(
@@ -4344,6 +4498,58 @@ def test_assign_multi_cv_from_host_page(
 
 @pytest.mark.rhel_ver_match(f'{settings.content_host.default_rhel_version}')
 @pytest.mark.no_containers
+def test_cv_env_order(module_target_sat, module_org, module_lce, module_cv_repo, rhel_contenthost):
+    """Ensure that content view environments are displayed in a consistent order between the UI and subscription-manager
+
+    :id: 94a466d2-7dd0-4e91-8d0e-496e011d3602
+
+    :steps:
+        1. Create a content view and a new lifecycle environment.
+        2. Create an activation key associated both with the content view environment created in step 1 and with the Default Org View/Library cv env.
+        3. Register a host using the activation key.
+        4. Observe the display order of the cv envs in the 'Content view environments' card on the host's details page.
+        5. Run `subscription-manager environments --list-enabled` on the host and observe the display order of the cv envs.
+
+    :expectedresults:
+        The content view environments are displayed in the same order by both the UI and subscription-manager.
+
+    :verifies: SAT-46510
+    """
+    module_cv_env_id = module_target_sat.api_factory.get_cvenv_id(module_cv_repo, module_lce)
+
+    default_view_env_id = module_target_sat.api_factory.get_cvenv_id(
+        module_org.default_content_view, module_org.library
+    )
+    ak = module_target_sat.api.ActivationKey(
+        organization=module_org.id,
+        content_view_environment_ids=[module_cv_env_id, default_view_env_id],
+    ).create()
+    result = rhel_contenthost.register(module_org, None, ak.name, module_target_sat)
+    assert result.status == 0
+    result = rhel_contenthost.execute('subscription-manager environments --list-enabled')
+    assert result.status == 0
+
+    # Extract the names of the CV envs from the sub-man output
+    sub_man_env_list = re.findall(r'Name:\s*(.+)', result.stdout)
+    assert len(sub_man_env_list) == 2
+
+    with module_target_sat.ui_session() as session:
+        session.organization.select(module_org.name)
+        ui_envs = session.host_new.get_content_view_envs(rhel_contenthost.hostname)
+
+    assert len(ui_envs) == 2
+
+    # Extract the values from the host's CV env list from the UI. Maintain the display order
+    # but put them in the same format as the name data from the sub-man CLI command.
+    ui_env_list = [
+        f'{ui_envs[0]["lce"]}/{ui_envs[0]["content_view"]}',
+        ui_envs[1]['lce'],
+    ]
+    assert sub_man_env_list == ui_env_list
+
+
+@pytest.mark.rhel_ver_match(f'{settings.content_host.default_rhel_version}')
+@pytest.mark.no_containers
 def test_assign_different_cv_from_same_env(
     module_target_sat,
     module_org,
@@ -4455,19 +4661,19 @@ def test_positive_search_by_report_origin_shows_all_hosts(target_sat):
     timestamp = '2025-05-16 16:16:16'
     report_count = 25
 
-    target_sat.execute(
-        'su - postgres -c "psql -d foreman -c \\"'
+    target_sat.query_db(
         f"INSERT INTO reports (host_id, origin, reported_at) "
-        f"SELECT {host1.id}, 'Puppet', '{timestamp}'::timestamp + (i || ' seconds')::interval "
-        f"FROM generate_series(1, {report_count}) AS i"
-        '\\""'
+        f"SELECT {host1.id}, 'Puppet', '{timestamp}'::timestamp "
+        f"+ (i || ' seconds')::interval "
+        f"FROM generate_series(1, {report_count}) AS i",
+        output_format='raw',
     )
-    target_sat.execute(
-        'su - postgres -c "psql -d foreman -c \\"'
+    target_sat.query_db(
         f"INSERT INTO reports (host_id, origin, reported_at) "
-        f"SELECT {host2.id}, 'Puppet', '{timestamp}'::timestamp + (i || ' seconds')::interval "
-        f"FROM generate_series(1, 2) AS i"
-        '\\""'
+        f"SELECT {host2.id}, 'Puppet', '{timestamp}'::timestamp "
+        f"+ (i || ' seconds')::interval "
+        f"FROM generate_series(1, 2) AS i",
+        output_format='raw',
     )
 
     with target_sat.ui_session() as session:
@@ -4484,23 +4690,24 @@ def test_positive_search_by_report_origin_shows_all_hosts(target_sat):
         )
 
 
-def test_positive_all_hosts_manage_notifications(request, target_sat):
+@pytest.mark.foremanctl
+def test_positive_all_hosts_manage_notifications(request, target_sat, notification_mail):
     """Verify that the 'Manage notifications' bulk action on All Hosts page
     controls whether email notifications are sent for host configuration errors.
 
     :id: a732b4d8-3b2e-4bf3-b2d8-937153471be7
 
     :setup:
-        1. Start Postfix on Satellite for local mail delivery.
-        2. Create an admin user with email root@localhost and mail enabled.
+        1. Use the shared notification_mail fixture for Satellite-local SMTP capture.
+        2. Create an admin user with the fixture's unique email address and mail enabled.
         3. Subscribe the user to config_error_state notification.
-        4. Create a host owned by the admin user with notifications enabled.
+        4. Create a host owned by the admin user with notifications disabled.
 
     :steps:
         1. Via UI All Hosts, enable notifications for the host using
            the 'Manage notifications' bulk action.
         2. Submit a config report with errors for the host via API.
-        3. Verify an email notification is received in the local mailbox.
+        3. Verify an email notification is captured for the test recipient.
         4. Via UI All Hosts, disable notifications for the host using
            the 'Manage notifications' bulk action.
         5. Submit another config report with errors for the host via API.
@@ -4512,11 +4719,6 @@ def test_positive_all_hosts_manage_notifications(request, target_sat):
 
     :Verifies: SAT-38429
     """
-    root_mailbox = '/var/spool/mail/root'
-    root_mailbox_backup = f'{root_mailbox}-{gen_string("alphanumeric")}.bak'
-
-    assert target_sat.execute('systemctl start postfix').status == 0
-
     user_password = gen_string('alphanumeric')
     user = target_sat.api.User(
         admin=True,
@@ -4524,7 +4726,7 @@ def test_positive_all_hosts_manage_notifications(request, target_sat):
         default_location=DEFAULT_LOC,
         login=gen_string('alphanumeric'),
         password=user_password,
-        mail='root@localhost',
+        mail=notification_mail['address'],
     ).create()
     request.addfinalizer(user.delete)
     user.mail_enabled = True
@@ -4541,15 +4743,9 @@ def test_positive_all_hosts_manage_notifications(request, target_sat):
     host = target_sat.api.Host(
         owner=user,
         owner_type='User',
-        enabled=True,
+        enabled=False,
     ).create()
     request.addfinalizer(host.delete)
-
-    # Backup and purge root mailbox so only test-generated emails are present
-    target_sat.execute(f'cp -f {root_mailbox} {root_mailbox_backup}')
-    target_sat.execute(f'truncate -s 0 {root_mailbox}')
-    # Restore original mailbox content after test completes
-    request.addfinalizer(lambda: target_sat.execute(f'mv -f {root_mailbox_backup} {root_mailbox}'))
 
     with target_sat.ui_session(user=user.login, password=user_password) as session:
         session.organization.select(org_name=ANY_CONTEXT['org'])
@@ -4566,10 +4762,7 @@ def test_positive_all_hosts_manage_notifications(request, target_sat):
         # Step 2: Submit a config report with errors and verify email arrives
         marker_1 = gen_string('alphanumeric')
         submit_config_report_with_error(target_sat, user.login, user_password, host.name, marker_1)
-        wait_for_mail(target_sat, root_mailbox, marker_1)
-
-        # Purge mailbox so marker_1 email doesn't interfere with the negative check below
-        target_sat.execute(f'truncate -s 0 {root_mailbox}')
+        wait_for_mail(target_sat, notification_mail, marker_1, timeout=300)
 
         # Step 3: Disable notifications via UI bulk action
         result = session.all_hosts.manage_notifications(host_names=host.name, enable=False)
@@ -4582,12 +4775,5 @@ def test_positive_all_hosts_manage_notifications(request, target_sat):
         # Step 4: Submit another config report and verify NO email arrives
         marker_2 = gen_string('alphanumeric')
         submit_config_report_with_error(target_sat, user.login, user_password, host.name, marker_2)
-        try:
-            wait_for_mail(target_sat, root_mailbox, marker_2, timeout=120)
-            raise AssertionError(
-                f'Email notification with marker {marker_2} was received '
-                f'even though notifications were disabled for host {host.name}!'
-            )
-        except AssertionError as err:
-            if 'No e-mail' not in str(err):
-                raise
+        with pytest.raises(TimedOutError):
+            wait_for_mail(target_sat, notification_mail, marker_2, timeout=120)

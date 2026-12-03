@@ -13,8 +13,6 @@
 """
 
 from datetime import UTC, datetime, timedelta
-import os
-import tempfile
 
 import pytest
 from selenium.common.exceptions import NoSuchElementException
@@ -25,10 +23,10 @@ from robottelo.constants import DEFAULT_LOC, OPENSSH_RECOMMENDATION
 from robottelo.enums import NetworkType
 from robottelo.utils.datafactory import gen_string
 from robottelo.utils.io import get_report_data
+from tests.foreman.api.test_rhcloud_inventory import common_assertion
 from tests.foreman.ui.test_rhcloud_insights import (
     create_insights_vulnerability as create_insights_recommendation,
 )
-from tests.foreman.ui.test_rhcloud_inventory import common_assertion
 
 
 def create_rbac_user(
@@ -85,11 +83,33 @@ def create_rbac_user(
     return user, user_password
 
 
+def create_pathways_recommendation(host):
+    """Create conditions that cause advisor recommendations to be grouped into a pathway.
+
+    Enabling 'PermitEmptyPasswords' in sshd_config and restarting sshd triggers advisor
+    recommendations that roll up into an IoP pathway once the data is uploaded to Insights.
+    """
+    # Back up sshd_config and enable PermitEmptyPasswords to trigger the advisor rule.
+    host.run('cp /etc/ssh/sshd_config /etc/ssh/sshd_config.qebak')
+    host.run("sed -i 's/^#*PermitEmptyPasswords.*/PermitEmptyPasswords yes/' /etc/ssh/sshd_config")
+    host.run(
+        "grep -q '^PermitEmptyPasswords' /etc/ssh/sshd_config "
+        "|| echo 'PermitEmptyPasswords yes' >> /etc/ssh/sshd_config"
+    )
+    result = host.run('systemctl restart sshd')
+    assert result.status == 0
+
+    # Upload insights data to Satellite
+    result = host.run('insights-client')
+    assert result.status == 0
+
+
 @pytest.mark.e2e
+@pytest.mark.network_sensitive
 @pytest.mark.pit_server
 @pytest.mark.pit_client
 @pytest.mark.no_containers
-@pytest.mark.rhel_ver_match(r'^(?![78]).*')
+@pytest.mark.rhel_ver_match(r'^(?!7).*')
 @pytest.mark.parametrize('module_target_sat_insights', [False], ids=['local'], indirect=True)
 def test_iop_recommendations_e2e(
     rhel_insights_vm,
@@ -182,6 +202,7 @@ def test_iop_rhcloud_inventory_e2e(
     module_target_sat_insights,
     rhcloud_manifest_org,
     rhel_insights_vm,
+    tmp_path,
 ):
     """Generate inventory report and verify its basic properties. Since this is an on-prem scenario,
     set subscription_connection_enabled to false.
@@ -235,25 +256,14 @@ def test_iop_rhcloud_inventory_e2e(
             silent_failure=True,
             handle_exception=True,
         )
-        remote_report_path = (
-            f'/var/lib/foreman/red_hat_inventory/generated_reports/report_for_{org.id}.tar.xz'
-        )
-
-        # Verify file exists on Satellite
-        result = satellite.execute(f'test -f {remote_report_path}')
-        assert result.status == 0, f"Report file not found at {remote_report_path}"
-
-        # Copy report from Satellite to local temp location
-        temp_dir = tempfile.mkdtemp()
-        local_report_name = f'report_for_{org.id}.tar.xz'
-        report_path = os.path.join(temp_dir, local_report_name)
-
-        # Download the file from satellite
-        satellite.get(remote_path=remote_report_path, local_path=report_path)
+        # Download through the API regardless of where Satellite stores the report.
+        report_path = tmp_path / f'report_for_{org.id}.tar.xz'
+        satellite.api.Organization(id=org.id).rh_cloud_download_report(destination=report_path)
         inventory_data = session.iopcloudinventory.read(org.name)
+        assert inventory_data['task_status'] == 'Completed'
 
     # Verify that the generated archive is valid
-    common_assertion(report_path, inventory_data, org, satellite, False)
+    common_assertion(report_path)
 
     # Get report data for assertion
     host_json_data = get_report_data(report_path)['hosts'][0]
@@ -274,7 +284,7 @@ def test_iop_rhcloud_inventory_e2e(
 
 @pytest.mark.e2e
 @pytest.mark.no_containers
-@pytest.mark.rhel_ver_match(r'^(?![78]).*')
+@pytest.mark.rhel_ver_match(r'^(?!7).*')
 @pytest.mark.parametrize('module_target_sat_insights', [False], ids=['local'], indirect=True)
 def test_iop_recommendations_remediate_multiple_hosts(
     rhel_insights_vms,
@@ -348,7 +358,7 @@ def test_iop_recommendations_remediate_multiple_hosts(
 @pytest.mark.pit_server
 @pytest.mark.pit_client
 @pytest.mark.no_containers
-@pytest.mark.rhel_ver_match(r'^(?![78]).*')
+@pytest.mark.rhel_ver_match(r'^(?!7).*')
 @pytest.mark.parametrize('module_target_sat_insights', [False], ids=['local'], indirect=True)
 def test_iop_recommendations_host_details_e2e(
     rhel_insights_vm,
@@ -394,6 +404,10 @@ def test_iop_recommendations_host_details_e2e(
         assert result.status == 0
         assert 'OPENSSH_HARDENING_CONFIG_PERMS' in result.stdout
 
+        # Verify that searching by recommendations count is not available in IoP mode SAT-46497
+        result = session.host_new.search_autocomplete('insights_recommendations_count >= 1')
+        assert "Searching by recommendations count is not available in IoP mode" in result[0]
+
         result = session.host_new.get_recommendations(rhel_insights_vm.hostname)
         assert any(row.get('Description') == OPENSSH_RECOMMENDATION for row in result), (
             f"No row found with Recommendation == {OPENSSH_RECOMMENDATION}"
@@ -412,6 +426,66 @@ def test_iop_recommendations_host_details_e2e(
         assert not any(row.get('Description') == OPENSSH_RECOMMENDATION for row in result), (
             f"Recommendation found: {OPENSSH_RECOMMENDATION}"
         )
+
+
+@pytest.mark.e2e
+@pytest.mark.no_containers
+@pytest.mark.rhel_ver_match(r'^(?!7).*')
+@pytest.mark.parametrize('module_target_sat_insights', [False], ids=['local'], indirect=True)
+def test_iop_pathways_remediation_e2e(
+    rhel_insights_vm,
+    rhcloud_manifest_org,
+    module_target_sat_insights,
+):
+    """Set up Satellite with iop enabled, create conditions that cause advisor recommendations
+    to be grouped into a pathway, then remediate an affected system from the pathway's Systems tab.
+
+    :id: 9a2e31cb-dd64-41e9-8751-82d518dddae5
+
+    :steps:
+        1. Set up Satellite with iop enabled and register a host.
+        2. Create conditions that violate advisor rules and get grouped into a pathway.
+        3. In Satellite UI, go to Red Hat Lightspeed > Recommendations > Pathways tab.
+        4. Open a pathway's details page by clicking its name.
+        5. Switch to the Systems tab and verify the affected host is listed.
+        6. Remediate the affected host and verify the remediation job completes successfully.
+
+    :expectedresults:
+        1. At least one pathway is listed on the Pathways tab.
+        2. The affected host is listed on the pathway's Systems tab.
+        3. The remediation job finished successfully.
+
+    :parametrized: yes
+    """
+    org_name = rhcloud_manifest_org.name
+
+    # Prepare misconfigured machine so its recommendations are grouped into a pathway.
+    create_pathways_recommendation(rhel_insights_vm)
+
+    with module_target_sat_insights.ui_session() as session:
+        session.organization.select(org_name=org_name)
+
+        # Find the pathway that actually contains our host. Fixtures here are module-scoped,
+        # so earlier tests seed other pathways; relying on ordering (pathways[0]) is fragile.
+        pathways = session.pathways.read(widget_names='table')['table']
+        assert pathways, 'No pathways were listed on the Pathways tab'
+
+        pathway_name = None
+        for pathway in pathways:
+            systems = session.pathways.read_systems(pathway['Name'])
+            if any(row['Name'] == rhel_insights_vm.hostname for row in systems):
+                pathway_name = pathway['Name']
+                break
+        assert pathway_name, f'No pathway contains {rhel_insights_vm.hostname}'
+
+        # Remediate the affected system from the pathway's Systems tab.
+        result = session.pathways.remediate_system_via_pathways(
+            pathway_name, rhel_insights_vm.hostname
+        )
+
+        # Verify that the remediation job Succeeded.
+        assert result['status']['Succeeded'] != 0
+        assert result['overall_status']['is_success']
 
 
 @pytest.mark.parametrize("module_target_sat_insights", [False], ids=["local"], indirect=True)
@@ -436,7 +510,7 @@ def test_iop_negative_rhcloud_inventory_upload_not_displayed(module_target_sat_i
 
 @pytest.mark.e2e
 @pytest.mark.no_containers
-@pytest.mark.rhel_ver_match('10')
+@pytest.mark.rhel_ver_match(r'^(?!7).*')
 @pytest.mark.parametrize('module_target_sat_insights', [False], ids=['local'], indirect=True)
 def test_iop_recommendations_remediation_type_and_status(
     rhel_insights_vm,

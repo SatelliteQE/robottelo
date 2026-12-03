@@ -26,6 +26,7 @@ from wait_for import wait_for
 from robottelo import constants
 from robottelo.config import settings
 from robottelo.constants import (
+    DEFAULT_CV,
     DEFAULT_LOC,
     FAKE_1_CUSTOM_PACKAGE,
     FAKE_1_CUSTOM_PACKAGE_NAME,
@@ -155,7 +156,7 @@ def _publish_and_wait(sat, org, cv, timeout=60):
 
 @pytest.fixture
 def registered_contenthost(
-    module_sca_manifest_org,
+    smart_proxy_module_sca_manifest_org,
     module_target_sat,
     rhel_contenthost,
     module_product,
@@ -219,7 +220,7 @@ def registered_contenthost(
     # Publish/promote CV if needed, associate entities, register client:
     # skip enabling repos, we will do after, with subscription-manager
     setup = module_target_sat.api_factory.register_host_and_needed_setup(
-        organization=module_sca_manifest_org,
+        organization=smart_proxy_module_sca_manifest_org,
         client=rhel_contenthost,
         activation_key=module_ak,
         environment=environment,
@@ -831,7 +832,7 @@ def test_positive_list_permission(
 @pytest.mark.upgrade
 @pytest.mark.no_containers
 def test_positive_apply_for_all_hosts(
-    module_sca_manifest_org,
+    smart_proxy_module_sca_manifest_org,
     module_product,
     target_sat,
     module_lce,
@@ -876,8 +877,7 @@ def test_positive_apply_for_all_hosts(
         workflow='deploy-template',
         host_class=ContentHost,
         _count=num_hosts,
-        # TODO(@SatelliteQE/team-artemis): this is best effort for dualstack. This host deployment
-        # should be a part of a fixture
+        # TODO(@SatelliteQE/team-artemis): this host deployment should be a part of a fixture
         deploy_network_type=settings.content_host.network_type,
     ) as hosts:
         if not isinstance(hosts, list) or len(hosts) != num_hosts:
@@ -885,7 +885,7 @@ def test_positive_apply_for_all_hosts(
         for client in hosts:
             # setup/register all hosts to same ak, content-view, and the one custom repo
             setup = target_sat.api_factory.register_host_and_needed_setup(
-                organization=module_sca_manifest_org,
+                organization=smart_proxy_module_sca_manifest_org,
                 client=client,
                 activation_key=module_ak,
                 environment=module_lce,
@@ -916,7 +916,9 @@ def test_positive_apply_for_all_hosts(
                 entity_name=errata_id,
                 host_names='All',
             )
-            assert result['overall_status']['is_success']
+            assert result['overall_status']['is_success'], (
+                f'Job to install errata {errata_id} on all hosts did not succeed: {result}'
+            )
             # find single hosts job
             # remote action tasks have lowercase errata_ids, ie: 'rhba-' not 'RHBA-'
             hosts_job = target_sat.wait_for_tasks(
@@ -1703,3 +1705,110 @@ def test_content_host_errata_search_commands(
                 assert row['Errata'] == settings.repos.yum_6.errata[0]
                 assert row['Type'] == 'Bugfix'
                 assert row['Synopsis'] == 'Kangaroo_Erratum'
+
+
+@pytest.mark.skipif((not settings.robottelo.REPOS_HOSTING_URL), reason='Missing repos_hosting_url')
+def test_positive_repo_sync_status_on_errata_repository(
+    module_sca_manifest_org,
+    module_product,
+    module_target_sat,
+    module_cv,
+):
+    """Verify that errata repository sync status is displayed correctly
+    when viewing errata through a Content View, not just the Default
+    Organization View.
+
+    :id: 8e0ea736-b80a-4aa1-801d-980db2519501
+
+    :setup:
+        1. Organization with a manifest.
+        2. Product with a custom repository containing errata, synced.
+        3. Content View with the repository, published.
+
+    :steps:
+        1. Navigate to Content > Errata, select an erratum.
+        2. On the Repositories tab, verify the Last Sync value shows a
+           successful sync timestamp with Default Organization View.
+        3. Change the Content View filter to the published Content View.
+        4. Verify the Last Sync value still shows a successful sync
+           timestamp.
+
+    :expectedresults: The repository sync status on the errata Repositories
+        tab shows a successful sync timestamp (e.g. "Success less than a
+        minute ago") for both the Default Organization View and the
+        published Content View.
+
+    :Verifies: SAT-45979
+
+    :customerscenario: true
+    """
+    custom_repo = module_target_sat.api.Repository(
+        url=CUSTOM_REPO_URL,
+        product=module_product,
+    ).create()
+    custom_repo.sync()
+    custom_repo = custom_repo.read()
+    assert custom_repo.last_sync, 'Repository sync task was not recorded.'
+    module_cv.repository = [custom_repo]
+    module_cv.update(['repository'])
+    module_cv.publish()
+    module_cv = module_cv.read()
+
+    with module_target_sat.ui_session() as session:
+        session.organization.select(org_name=module_sca_manifest_org.name)
+        session.location.select(loc_name=DEFAULT_LOC)
+
+        # Search errata repositories with the Default Organization View,
+        # selecting it explicitly rather than relying on whatever the
+        # lce/cv dropdowns happen to default to.
+        repos_table = session.errata.search_repositories(
+            CUSTOM_REPO_ERRATA_ID, custom_repo.name, lce='Library', cv=DEFAULT_CV
+        )
+        assert repos_table, (
+            f'No repositories found for errata {CUSTOM_REPO_ERRATA_ID}'
+            f' in org {module_sca_manifest_org.name}.'
+        )
+        available_repo = next(
+            (r for r in repos_table if r.get('Name') == custom_repo.name),
+            None,
+        )
+        assert available_repo, (
+            f'Repository {custom_repo.name} not found in errata repositories table.'
+            f' Found instead: {repos_table}'
+        )
+        repo_sync_status = available_repo.get('Last Sync')
+        assert repo_sync_status, (
+            'Last Sync column is empty for the repository with default content view filter.'
+        )
+        assert all(x in repo_sync_status for x in ('Success', 'ago')), (
+            f'Expected a successful sync timestamp (e.g. "Success less than a minute ago") '
+            f'with default content view filter, but got: {repo_sync_status}'
+        )
+
+        # Search errata repositories filtered by Content View. The CV was
+        # published but not promoted, so its newest version is only in Library.
+        cv_repos_table = session.errata.search_repositories(
+            CUSTOM_REPO_ERRATA_ID, custom_repo.name, lce='Library', cv=module_cv.name
+        )
+        assert cv_repos_table, (
+            f'No repositories found for errata {CUSTOM_REPO_ERRATA_ID}'
+            f' when filtered by Content View {module_cv.name}.'
+        )
+        cv_repo = next(
+            (r for r in cv_repos_table if r.get('Name') == custom_repo.name),
+            None,
+        )
+        assert cv_repo, (
+            f'Repository {custom_repo.name} not found in errata repositories table'
+            f' when filtered by Content View {module_cv.name}.'
+            f' Found instead: {cv_repos_table}'
+        )
+        cv_sync_status = cv_repo.get('Last Sync')
+        assert cv_sync_status, (
+            f'Last Sync column is empty for the repository when filtered by'
+            f' Content View {module_cv.name}.'
+        )
+        assert all(x in cv_sync_status for x in ('Success', 'ago')), (
+            f'Expected a successful sync timestamp (e.g. "Success less than a minute ago") '
+            f'when filtered by Content View {module_cv.name}, but got: {cv_sync_status}'
+        )

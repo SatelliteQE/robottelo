@@ -16,19 +16,18 @@ http://www.katello.org/docs/api/apidoc/content_view_filters.html
 
 """
 
+from contextlib import suppress
 from datetime import UTC, datetime
+import random
 from random import randint
 
 from fauxfactory import gen_integer, gen_string
 import pytest
 from requests.exceptions import HTTPError
 
-from robottelo.config import settings
+from robottelo.config import settings, user_nailgun_config
 from robottelo.constants import REPOS, TIMESTAMP_FMT_DATE
-from robottelo.utils.datafactory import (
-    parametrized,
-    valid_data_list,
-)
+from robottelo.utils.datafactory import valid_data_list
 
 
 @pytest.fixture(scope='module')
@@ -64,35 +63,33 @@ def content_view_module_stream(module_org, sync_repo_module_stream, module_targe
 class TestContentViewFilter:
     """Tests for content view filters."""
 
-    @pytest.mark.parametrize('name', **parametrized(valid_data_list()))
-    def test_positive_create_erratum_with_name(self, name, content_view, target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_create_erratum_with_name(self, content_view, target_sat):
         """Create new erratum content filter using different inputs as a name
 
         :id: f78a133f-441f-4fcc-b292-b9eed228d755
-
-        :parametrized: yes
 
         :expectedresults: Content view filter created successfully and has
             correct name and type
 
         """
+        name = random.choice(list(valid_data_list().values()))
         cvf = target_sat.api.ErratumContentViewFilter(content_view=content_view, name=name).create()
         assert cvf.name == name
         assert cvf.type == 'erratum'
 
-    @pytest.mark.parametrize('name', **parametrized(valid_data_list()))
-    def test_positive_create_pkg_group_with_name(self, name, content_view, target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_create_pkg_group_with_name(self, content_view, target_sat):
         """Create new package group content filter using different inputs as a name
 
         :id: f9bfb6bf-a879-4f1a-970d-8f4df533cd59
-
-        :parametrized: yes
 
         :expectedresults: Content view filter created successfully and has
             correct name and type
 
         :CaseImportance: Medium
         """
+        name = random.choice(list(valid_data_list().values()))
         cvf = target_sat.api.PackageGroupContentViewFilter(
             content_view=content_view,
             name=name,
@@ -100,19 +97,18 @@ class TestContentViewFilter:
         assert cvf.name == name
         assert cvf.type == 'package_group'
 
-    @pytest.mark.parametrize('name', **parametrized(valid_data_list()))
-    def test_positive_create_rpm_with_name(self, name, content_view, target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_create_rpm_with_name(self, content_view, target_sat):
         """Create new RPM content filter using different inputs as a name
 
         :id: f1c88e72-7993-47ac-8fbc-c749d32bc768
-
-        :parametrized: yes
 
         :expectedresults: Content view filter created successfully and has
             correct name and type
 
         :CaseImportance: Medium
         """
+        name = random.choice(list(valid_data_list().values()))
         cvf = target_sat.api.RPMContentViewFilter(content_view=content_view, name=name).create()
         assert cvf.name == name
         assert cvf.type == 'rpm'
@@ -134,19 +130,18 @@ class TestContentViewFilter:
         ).create()
         assert cvf.inclusion == inclusion
 
-    @pytest.mark.parametrize('description', **parametrized(valid_data_list()))
-    def test_positive_create_with_description(self, description, content_view, target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_create_with_description(self, content_view, target_sat):
         """Create new content filter using different inputs as a description
 
         :id: e057083f-e69d-46e7-b336-45faaf67fa52
-
-        :parametrized: yes
 
         :expectedresults: Content view filter created successfully and has
             correct description
 
         :CaseImportance: Low
         """
+        description = random.choice(list(valid_data_list().values()))
         cvf = target_sat.api.RPMContentViewFilter(
             content_view=content_view,
             description=description,
@@ -267,35 +262,33 @@ class TestContentViewFilter:
         with pytest.raises(HTTPError):
             cvf.read()
 
-    @pytest.mark.parametrize('name', **parametrized(valid_data_list()))
-    def test_positive_update_name(self, name, content_view, target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_update_name(self, content_view, target_sat):
         """Update content view filter with new name
 
         :id: f310c161-00d2-4281-9721-6e45cbc5e4ec
-
-        :parametrized: yes
 
         :expectedresults: Content view filter updated successfully and name was
             changed
 
         """
+        name = random.choice(list(valid_data_list().values()))
         cvf = target_sat.api.RPMContentViewFilter(content_view=content_view).create()
         cvf.name = name
         assert cvf.update(['name']).name == name
 
-    @pytest.mark.parametrize('description', **parametrized(valid_data_list()))
-    def test_positive_update_description(self, description, content_view, target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_update_description(self, content_view, target_sat):
         """Update content view filter with new description
 
         :id: f2c5db28-0163-4cf3-929a-16ba1cb98c34
-
-        :parametrized: yes
 
         :expectedresults: Content view filter updated successfully and
             description was changed
 
         :CaseImportance: Low
         """
+        description = random.choice(list(valid_data_list().values()))
         cvf = target_sat.api.RPMContentViewFilter(content_view=content_view).create()
         cvf.description = description
         cvf = cvf.update(['description'])
@@ -673,6 +666,8 @@ class TestContentViewFilterRule:
         :expectedresults: Module Stream count changes automatically after including or
             excluding modular errata
 
+        :BlockedBy: SAT-53743
+
         """
         content_view = content_view_module_stream
         cv_filter = target_sat.api.ErratumContentViewFilter(
@@ -721,6 +716,8 @@ class TestContentViewFilterRule:
         :id: aeaf2ac7-eda2-4f07-a1dd-fe6057934697
 
         :expectedresults: Verify module stream and errata count should correct
+
+        :BlockedBy: SAT-53743
 
         """
         content_view = content_view_module_stream
@@ -888,4 +885,302 @@ class TestContentViewFilterRule:
         assert not any(p.version == '1.0.9' for p in packages), (
             f'Expected no nftables packages at version 1.0.9 after exclude filter, '
             f'got: {[(p.name, p.epoch, p.version) for p in packages if p.version == "1.0.9"]}'
+        )
+
+
+class TestContentViewFilterRuleRBAC:
+    """RBAC tests for content view filter rules.
+
+    Correct authorization denials on this endpoint are 403 (permission denied)
+    or 404 (out-of-scope resource hidden), per the security tracker.
+    Authentication (401), validation (422) or server (5xx) errors do not count.
+    """
+
+    DENIED_STATUS_CODES = (403, 404)
+
+    @staticmethod
+    def _create_user(target_sat, orgs, permission_names):
+        """Create a non-admin user with the given CV permissions scoped to orgs.
+
+        Returns a ``(server_config, user, role)`` tuple, where ``server_config``
+        authenticates as the created user.
+        """
+        if not isinstance(orgs, (list, tuple)):
+            orgs = [orgs]
+        permissions = target_sat.api.Permission().search(
+            query={'search': 'resource_type="Katello::ContentView"'}
+        )
+        permissions = [p for p in permissions if p.name in permission_names]
+        assert len(permissions) == len(permission_names), (
+            f'Expected permissions {permission_names} not found on server'
+        )
+        role = target_sat.api.Role(organization=list(orgs)).create()
+        target_sat.api.Filter(permission=permissions, role=role).create()
+        login = gen_string('alpha')
+        password = gen_string('alphanumeric')
+        user = target_sat.api.User(
+            admin=False,
+            organization=list(orgs),
+            role=[role],
+            login=login,
+            password=password,
+        ).create()
+        return user_nailgun_config(login, password), user, role
+
+    @staticmethod
+    def _make_filter_with_rule(target_sat, org):
+        """Create a content view with an RPM filter holding one package rule."""
+        content_view = target_sat.api.ContentView(organization=org).create()
+        cv_filter = target_sat.api.RPMContentViewFilter(content_view=content_view).create()
+        rule = target_sat.api.ContentViewFilterRule(
+            content_view_filter=cv_filter, name=gen_string('alphanumeric')
+        ).create()
+        return content_view, cv_filter, rule
+
+    @staticmethod
+    def _rule_names(target_sat, cv_filter):
+        """Return the names of all rules on a filter, as administrator."""
+        rules = target_sat.api.ContentViewFilterRule(content_view_filter=cv_filter).search()
+        return set(rule.name for rule in rules)
+
+    def _assert_denied(self, exc_info, user_label, operation):
+        """Assert an HTTPError is an authorization denial, not another failure."""
+        error = exc_info.value
+        status = error.response.status_code
+        assert status in self.DENIED_STATUS_CODES, (
+            f'{user_label}: {operation} must be denied with one of '
+            f'{self.DENIED_STATUS_CODES}, got HTTP {status}: {error.response.text[:200]}'
+        )
+
+    @pytest.fixture
+    def function_cv_filter_rules_env(self, target_sat, module_org, function_org):
+        """Two-organization Content View filter rule environment.
+
+        OrgA (module_org) holds OwnCV/filter-A/rule-A, OrgB (function_org) holds
+        SecretCV/filter-B/rule-B. Users (each with a single scoped role):
+            editor-A: view + edit content views, member of OrgA only
+            reader-A: view content views only, member of OrgA only
+        """
+        own_cv, filter_a, rule_a = self._make_filter_with_rule(target_sat, module_org)
+        secret_cv, filter_b, rule_b = self._make_filter_with_rule(target_sat, function_org)
+
+        editor_cfg, editor_user, editor_role = self._create_user(
+            target_sat, module_org, ['view_content_views', 'edit_content_views']
+        )
+        reader_cfg, reader_user, reader_role = self._create_user(
+            target_sat, module_org, ['view_content_views']
+        )
+
+        yield {
+            'filter_a': filter_a,
+            'rule_a': rule_a,
+            'secret_cv_id': secret_cv.id,
+            'filter_b': filter_b,
+            'rule_b': rule_b,
+            'editor_a_cfg': editor_cfg,
+            'reader_a_cfg': reader_cfg,
+        }
+
+        # Teardown: delete all resources created here. Content view and
+        # organization deletion cascade to their filters and rules. Be forgiving
+        # in case a failed test already removed something.
+        for entity in (editor_user, reader_user, editor_role, reader_role, own_cv, function_org):
+            with suppress(HTTPError):
+                entity.delete()
+
+    def test_negative_crud_content_view_filter_rule_cross_org(
+        self, target_sat, function_cv_filter_rules_env
+    ):
+        """Cross-organization rule access and modification are blocked.
+
+        :id: 3f1c8a92-6d47-4f2b-9c15-a7d0c4e6b1aa
+
+        :steps:
+
+            1. As editor-A (view+edit in OrgA only), list rules of own-org
+               filter-A and confirm it succeeds.
+            2. Confirm OrgB's content view cannot be retrieved.
+            3. Attempt to list, view, create, update and delete rules on OrgB's
+               filter-B using its known IDs.
+            4. After each write attempt, inspect OrgB as administrator and
+               confirm no state change persisted.
+
+        :expectedresults: All cross-organization operations are denied and no
+            rule on OrgB's filter is created, modified or deleted.
+
+        :Verifies: SAT-52100, SAT-49656, SAT-52068
+        """
+        env = function_cv_filter_rules_env
+        cfg = env['editor_a_cfg']
+        filter_b, rule_b = env['filter_b'], env['rule_b']
+        baseline = self._rule_names(target_sat, filter_b)
+
+        # 1. Authorized operation in own organization succeeds.
+        rules = target_sat.api.ContentViewFilterRule(
+            server_config=cfg, content_view_filter=env['filter_a']
+        ).search()
+        assert any(rule.id == env['rule_a'].id for rule in rules), (
+            'editor-A must be able to list rules of own-org filter-A'
+        )
+
+        # 2. OrgB's content view itself is not retrievable.
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentView(server_config=cfg, id=env['secret_cv_id']).read()
+        self._assert_denied(exc_info, 'editor-A', 'read OrgB content view')
+
+        # 3. Cross-organization rule operations on filter-B using known IDs.
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                server_config=cfg, content_view_filter=filter_b
+            ).search()
+        self._assert_denied(exc_info, 'editor-A', 'list OrgB filter rules')
+
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                server_config=cfg, id=rule_b.id, content_view_filter=filter_b
+            ).read()
+        self._assert_denied(exc_info, 'editor-A', 'view OrgB filter rule')
+
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                server_config=cfg, content_view_filter=filter_b, name=gen_string('alphanumeric')
+            ).create()
+        self._assert_denied(exc_info, 'editor-A', 'create OrgB filter rule')
+        # 4. Create attempt persisted nothing.
+        assert self._rule_names(target_sat, filter_b) == baseline, (
+            'Cross-org create must not persist a rule on OrgB filter-B'
+        )
+
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                server_config=cfg,
+                id=rule_b.id,
+                content_view_filter=filter_b,
+                name=gen_string('alphanumeric'),
+            ).update(['name'])
+        self._assert_denied(exc_info, 'editor-A', 'update OrgB filter rule')
+        # Update attempt changed nothing.
+        unchanged = target_sat.api.ContentViewFilterRule(
+            id=rule_b.id, content_view_filter=filter_b
+        ).read()
+        assert unchanged.name == rule_b.name, (
+            f'Cross-org update must not modify OrgB rule: '
+            f'expected {rule_b.name!r}, found {unchanged.name!r}'
+        )
+
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                server_config=cfg, id=rule_b.id, content_view_filter=filter_b
+            ).delete()
+        self._assert_denied(exc_info, 'editor-A', 'delete OrgB filter rule')
+        # Delete attempt removed nothing.
+        assert self._rule_names(target_sat, filter_b) == baseline, (
+            'Cross-org delete must not remove OrgB rule'
+        )
+
+    def test_positive_crud_content_view_filter_rule_rbac(
+        self, target_sat, function_cv_filter_rules_env
+    ):
+        """Authorized access and read/edit scope separation work.
+
+        :id: 8b4d2e17-95a3-4c60-b1e8-2f9a6d3c7e55
+
+        :steps:
+
+            1. As editor-A (view+edit in OrgA): list/view OrgA rules succeed;
+               create, update and delete a disposable rule succeed and persist.
+            2. As reader-A (view only in OrgA): list/view succeed; create,
+               update and delete are denied; administrator confirms no change.
+
+        :expectedresults: Authorized operations succeed and persist; write
+            operations without the edit permission are denied without
+            persisting changes.
+
+        :Verifies: SAT-52100, SAT-49656, SAT-52068
+        """
+        env = function_cv_filter_rules_env
+        filter_a, rule_a = env['filter_a'], env['rule_a']
+
+        # --- A. editor-A on OrgA: full authorized CRUD ---------------------
+        editor_cfg = env['editor_a_cfg']
+        rules = target_sat.api.ContentViewFilterRule(
+            server_config=editor_cfg, content_view_filter=filter_a
+        ).search()
+        assert any(rule.id == rule_a.id for rule in rules)
+        target_sat.api.ContentViewFilterRule(
+            server_config=editor_cfg, id=rule_a.id, content_view_filter=filter_a
+        ).read()
+
+        disposable = target_sat.api.ContentViewFilterRule(
+            server_config=editor_cfg,
+            content_view_filter=filter_a,
+            name=gen_string('alphanumeric'),
+        ).create()
+        assert (
+            target_sat.api.ContentViewFilterRule(id=disposable.id, content_view_filter=filter_a)
+            .read()
+            .name
+            == disposable.name
+        ), 'editor-A create must persist in OrgA'
+
+        new_name = gen_string('alphanumeric')
+        target_sat.api.ContentViewFilterRule(
+            server_config=editor_cfg,
+            id=disposable.id,
+            content_view_filter=filter_a,
+            name=new_name,
+        ).update(['name'])
+        assert (
+            target_sat.api.ContentViewFilterRule(id=disposable.id, content_view_filter=filter_a)
+            .read()
+            .name
+            == new_name
+        ), 'editor-A update must persist in OrgA'
+
+        target_sat.api.ContentViewFilterRule(
+            server_config=editor_cfg, id=disposable.id, content_view_filter=filter_a
+        ).delete()
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                id=disposable.id, content_view_filter=filter_a
+            ).read()
+        assert exc_info.value.response.status_code == 404, (
+            f'Deleted rule must be gone (HTTP 404), got HTTP {exc_info.value.response.status_code}'
+        )
+
+        # --- B. reader-A on OrgA: read allowed, writes denied --------------
+        reader_cfg = env['reader_a_cfg']
+        rules = target_sat.api.ContentViewFilterRule(
+            server_config=reader_cfg, content_view_filter=filter_a
+        ).search()
+        assert any(rule.id == rule_a.id for rule in rules), (
+            'reader-A must be able to list rules of readable OrgA filter-A'
+        )
+        target_sat.api.ContentViewFilterRule(
+            server_config=reader_cfg, id=rule_a.id, content_view_filter=filter_a
+        ).read()
+
+        baseline_a = self._rule_names(target_sat, filter_a)
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                server_config=reader_cfg,
+                content_view_filter=filter_a,
+                name=gen_string('alphanumeric'),
+            ).create()
+        self._assert_denied(exc_info, 'reader-A', 'create OrgA filter rule')
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                server_config=reader_cfg,
+                id=rule_a.id,
+                content_view_filter=filter_a,
+                name=gen_string('alphanumeric'),
+            ).update(['name'])
+        self._assert_denied(exc_info, 'reader-A', 'update OrgA filter rule')
+        with pytest.raises(HTTPError) as exc_info:
+            target_sat.api.ContentViewFilterRule(
+                server_config=reader_cfg, id=rule_a.id, content_view_filter=filter_a
+            ).delete()
+        self._assert_denied(exc_info, 'reader-A', 'delete OrgA filter rule')
+        assert self._rule_names(target_sat, filter_a) == baseline_a, (
+            'reader-A denied writes must not change OrgA filter-A rules'
         )

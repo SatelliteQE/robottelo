@@ -4,11 +4,11 @@
 
 :CaseAutomation: Automated
 
-:CaseComponent: Conversionsappliance
+:CaseComponent: convert2rhel
 
 :CaseImportance: Critical
 
-:Team: Rocket
+:Team: Nexus
 
 """
 

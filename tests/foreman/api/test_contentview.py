@@ -30,6 +30,9 @@ from robottelo.constants import (
     FAKE_1_CUSTOM_PACKAGE_NAME,
     FAKE_1_ERRATA_ID,
     FAKE_2_CUSTOM_PACKAGE,
+    FAKE_9_YUM_SECURITY_ERRATUM,
+    FAKE_9_YUM_SECURITY_ERRATUM_DEPS,
+    FAKE_9_YUM_SECURITY_ERRATUM_PACKAGES,
     PERMISSIONS,
     PRDS,
     REPOS,
@@ -38,11 +41,7 @@ from robottelo.constants import (
     DataFile,
 )
 from robottelo.constants.repos import CUSTOM_RPM_SHA_512, FEDORA_OSTREE_REPO, RHEL10_BASEOS_MLDSA
-from robottelo.utils.datafactory import (
-    invalid_names_list,
-    parametrized,
-    valid_data_list,
-)
+from robottelo.utils.datafactory import invalid_names_list, valid_data_list
 
 # Some tests repeatedly publish content views or promote content view versions.
 # How many times should that be done? A higher number means a more interesting
@@ -79,6 +78,21 @@ def class_cloned_cv(class_cv, class_target_sat):
 def class_published_cloned_cv(class_cloned_cv, class_target_sat):
     class_cloned_cv.publish()
     return class_target_sat.api.ContentView(id=class_cloned_cv.id).read()
+
+
+@pytest.fixture(scope='class')
+def class_python_repo(module_product, class_target_sat):
+    """Create and sync a Python repository limited to a single upstream project."""
+    repo = class_target_sat.api.Repository(
+        content_type='python',
+        includes=['shelf-reader'],
+        product=module_product,
+        url=settings.repos.python.pypi.url,
+    ).create()
+    repo.sync()
+    yield repo
+    # The repo ends up in a published version, so it cannot be deleted on its own.
+    repo.delete_with_args(data={'remove_from_content_view_versions': True})
 
 
 @pytest.fixture
@@ -225,7 +239,7 @@ class TestContentView:
 
         :CaseComponent: Pulp
 
-        :team: Artemis
+        :team: Phoenix
 
         :CaseImportance: Medium
 
@@ -606,7 +620,7 @@ class TestRollingContentView:
         assert read_cv == rolling_cv
 
         # Update rolling CV with Library environment and description
-        cv_desc = valid_data_list()['utf8']
+        cv_desc = random.choice(list(valid_data_list().values()))
         rolling_cv.description = cv_desc
         rolling_cv.environment = [function_org.library]
         update_cv = rolling_cv.update(['description', 'environment'])
@@ -1503,32 +1517,30 @@ class TestRollingContentView:
 class TestContentViewCreate:
     """Create tests for content views."""
 
-    @pytest.mark.parametrize('name', **parametrized(valid_data_list()))
-    def test_positive_create_with_name(self, name, target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_create_with_name(self, target_sat):
         """Create empty content-view with random names.
 
         :id: 80d36498-2e71-4aa9-b696-f0a45e86267f
-
-        :parametrized: yes
 
         :expectedresults: Content-view is created and had random name.
 
         :CaseImportance: Critical
         """
+        name = random.choice(list(valid_data_list().values()))
         assert target_sat.api.ContentView(name=name).create().name == name
 
-    @pytest.mark.parametrize('desc', **parametrized(valid_data_list()))
-    def test_positive_create_with_description(self, desc, target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_create_with_description(self, target_sat):
         """Create empty content view with random description.
 
         :id: 068e3e7c-34ac-47cb-a1bb-904d12c74cc7
-
-        :parametrized: yes
 
         :expectedresults: Content-view is created and has random description.
 
         :CaseImportance: High
         """
+        desc = random.choice(list(valid_data_list().values()))
         assert target_sat.api.ContentView(description=desc).create().description == desc
 
     def test_positive_clone(self, content_view, module_org, module_target_sat):
@@ -1550,18 +1562,17 @@ class TestContentViewCreate:
             del cloned_cv[key]
         assert cv_origin == cloned_cv
 
-    @pytest.mark.parametrize('name', **parametrized(invalid_names_list()))
-    def test_negative_create_with_invalid_name(self, name, target_sat):
+    @pytest.mark.migration_candidate
+    def test_negative_create_with_invalid_name(self, target_sat):
         """Create content view providing an invalid name.
 
         :id: 261376ca-7d12-41b6-9c36-5f284865243e
-
-        :parametrized: yes
 
         :expectedresults: Content View is not created
 
         :CaseImportance: High
         """
+        name = random.choice(invalid_names_list())
         with pytest.raises(HTTPError):
             target_sat.api.ContentView(name=name).create()
 
@@ -1851,7 +1862,7 @@ class TestContentViewPublishPromote:
 
         :CaseComponent: Pulp
 
-        :team: Artemis
+        :team: Phoenix
 
         :CaseImportance: Medium
 
@@ -2476,6 +2487,93 @@ class TestContentViewPublishPromote:
         ccv = ccv.read()
         assert set(v.read().version for v in ccv.version) == {'1.0'}
 
+    @pytest.mark.parametrize(
+        'resolve_dependencies',
+        [True, False, None],
+        ids=['dep_solving_enabled', 'dep_solving_disabled', 'dep_solving_default'],
+    )
+    def test_positive_inc_update_resolve_dependencies(
+        self,
+        target_sat,
+        module_org,
+        module_product,
+        resolve_dependencies,
+    ):
+        """Verify that the resolve_dependencies parameter controls whether
+        dependency packages are included in an incremental content view update.
+
+        :id: fa45c92d-d1df-4805-833a-bc6c25b8747c
+
+        :parametrized: yes
+
+        :steps:
+            1. Create and sync a custom yum repository containing errata
+               whose packages have known dependency chains.
+            2. Create a content view with the repository, add an erratum
+               inclusion filter with no rules to exclude all errata and
+               their packages, then publish.
+            3. Perform an incremental update to add 3 security errata back,
+               with resolve_dependencies set to True, False, or omitted
+               entirely to test the server default.
+
+        :expectedresults:
+            1. With resolve_dependencies=True, the incremental version includes
+               the direct errata packages and their transitive dependency
+               packages (12 total).
+            2. With resolve_dependencies=False, the incremental version includes
+               only the direct errata packages (7 total).
+            3. With resolve_dependencies omitted, the server default (False)
+               applies and only direct errata packages are included (7 total).
+        """
+        repo = target_sat.api.Repository(
+            product=module_product,
+            url=settings.repos.yum_9.url,
+        ).create()
+        repo.sync()
+
+        cv = target_sat.api.ContentView(
+            organization=module_org,
+            repository=[repo],
+        ).create()
+        # Erratum inclusion filter with no rules: excludes all errata and
+        # their associated packages from the published version.
+        target_sat.api.ErratumContentViewFilter(
+            content_view=cv,
+            inclusion=True,
+        ).create()
+        cv.publish()
+        cv = cv.read()
+        cvv = cv.version[0]
+
+        inc_data = {
+            'content_view_version_environments': [
+                {
+                    'content_view_version_id': cvv.id,
+                    'environment_ids': [module_org.library.id],
+                }
+            ],
+            'add_content': {'errata_ids': FAKE_9_YUM_SECURITY_ERRATUM},
+        }
+        if resolve_dependencies is not None:
+            inc_data['resolve_dependencies'] = resolve_dependencies
+
+        response = target_sat.api.ContentViewVersion().incremental_update(data=inc_data)
+        assert response['result'] == 'success'
+
+        added_errata = response['output']['changed_content'][0]['added_units']['erratum']
+        added_packages = set(response['output']['changed_content'][0]['added_units']['rpm'])
+        # All 3 security errata are added regardless of resolve_dependencies
+        assert set(added_errata) == set(FAKE_9_YUM_SECURITY_ERRATUM)
+
+        expected = set(FAKE_9_YUM_SECURITY_ERRATUM_PACKAGES)
+        if resolve_dependencies:
+            expected |= set(FAKE_9_YUM_SECURITY_ERRATUM_DEPS)
+
+        assert added_packages == expected, (
+            f'Expected {"direct + dependency" if resolve_dependencies else "only direct errata"} '
+            f'packages, got {sorted(added_packages)}'
+        )
+
 
 class TestContentViewUpdate:
     """Tests for updating content views."""
@@ -2501,37 +2599,35 @@ class TestContentViewUpdate:
         content_view = module_cv.update({key})
         assert getattr(content_view, key) == value
 
-    @pytest.mark.parametrize('new_name', **parametrized(valid_data_list()))
-    def test_positive_update_name(self, module_cv, new_name, module_target_sat):
+    @pytest.mark.migration_candidate
+    def test_positive_update_name(self, module_cv, module_target_sat):
         """Create content view providing the initial name, then update
         its name to another valid name.
 
         :id: 15e6fa3a-1a65-4e7d-8d32-3a81227ac1c8
 
-        :parametrized: yes
-
         :expectedresults: Content View is created, and its name can be updated.
 
         :CaseImportance: Critical
         """
+        new_name = random.choice(list(valid_data_list().values()))
         module_cv.name = new_name
         module_cv.update(['name'])
         updated = module_target_sat.api.ContentView(id=module_cv.id).read()
         assert new_name == updated.name
 
-    @pytest.mark.parametrize('new_name', **parametrized(invalid_names_list()))
-    def test_negative_update_name(self, module_cv, new_name, module_target_sat):
+    @pytest.mark.migration_candidate
+    def test_negative_update_name(self, module_cv, module_target_sat):
         """Create content view then update its name to an
         invalid name.
 
         :id: 69a2ce8d-19b2-49a3-97db-a1fdebbb16be
 
-        :parametrized: yes
-
         :expectedresults: Content View is created, and its name is not updated.
 
         :CaseImportance: Critical
         """
+        new_name = random.choice(invalid_names_list())
         module_cv.name = new_name
         with pytest.raises(HTTPError):
             module_cv.update(['name'])
@@ -2723,11 +2819,12 @@ def test_repository_rpms_id_type(target_sat):
 
     :CaseImportance: Medium
     """
-    db_out = target_sat.execute(
-        'sudo -u postgres psql -d foreman -c "select * from pg_sequences where sequencename=\'katello_repository_rpms_id_seq\';"'
+    db_out = target_sat.query_db(
+        "select * from pg_sequences where sequencename='katello_repository_rpms_id_seq'",
+        output_format='raw',
     )
-    assert 'bigint' in db_out.stdout
-    assert 'integer' not in db_out.stdout
+    assert 'bigint' in db_out
+    assert 'integer' not in db_out
 
 
 def test_negative_readonly_user_actions(
@@ -2958,6 +3055,50 @@ class TestOstreeContentView:
             data={'environment_ids': module_lce.id, 'force': False}
         )
         assert len(content_view.read().version[0].read().environment) == 2
+
+
+class TestPythonContentView:
+    """Tests for Python contents in content views."""
+
+    def test_positive_publish_promote_custom_python(
+        self, class_python_repo, content_view, module_lce
+    ):
+        """Assign custom Python content to a content view, then publish and promote it.
+
+        :id: 5f498d0a-abcf-4d39-b0da-ce479c0b4587
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Add a synced Python repository to a content view.
+            2. Publish the content view.
+            3. Promote the resulting version to a lifecycle environment.
+
+        :expectedresults: The Python repository is assigned, the published version carries
+            the synced packages under the python content type, and promotion succeeds.
+        """
+        content_view.repository = [class_python_repo]
+        content_view = content_view.update(['repository'])
+        assert len(content_view.repository) == 1
+        assert content_view.repository[0].read().content_type == 'python'
+
+        content_view.publish()
+        content_view = content_view.read()
+        assert len(content_view.version) == 1
+
+        cvv = content_view.version[0].read()
+        cvv_repo = cvv.repository[0].read()
+        assert cvv_repo.content_type == 'python', (
+            f'Expected the published repo to keep the python content type, '
+            f'got: {cvv_repo.content_type}'
+        )
+        assert cvv_repo.content_counts['python_package'] == 2, (
+            f'Expected the synced packages to carry into the version, '
+            f'got: {cvv_repo.content_counts}'
+        )
+
+        cvv.promote(data={'environment_ids': module_lce.id, 'force': False})
+        assert len(cvv.read().environment) == 2
 
 
 @pytest.mark.stubbed

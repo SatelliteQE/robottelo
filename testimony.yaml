@@ -23,6 +23,7 @@ CaseComponent:
     - API
     - AuditLog
     - Authentication
+    - BackupandRestore
     - BootdiskPlugin
     - Branding
     - BVT
@@ -42,7 +43,7 @@ CaseComponent:
     - ContentCredentials
     - ContentManagement
     - ContentViews
-    - Conversionsappliance
+    - convert2rhel
     - Dashboard
     - DiscoveryImage
     - DiscoveryPlugin
@@ -67,7 +68,7 @@ CaseComponent:
     - katello-tracer
     - Leappintegration
     - LifecycleEnvironments
-    - LocalizationInternationalization
+    - LocalizationandInternationalization
     - Logging
     - Navigation
     - Networking

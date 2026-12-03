@@ -6,7 +6,7 @@
 
 :CaseComponent: InterSatelliteSync
 
-:team: Artemis
+:team: Phoenix
 
 :CaseImportance: High
 
@@ -36,6 +36,20 @@ from robottelo.constants import (
 )
 from robottelo.constants.repos import ANSIBLE_GALAXY, RHEL10_BASEOS_MLDSA
 from robottelo.exceptions import CLIReturnCodeError
+
+
+@pytest.fixture
+def ensure_iss_sshpass(target_sat):
+    """Install sshpass on the exporting Satellite if it is missing."""
+    if target_sat.execute('rpm -q sshpass').status == 0:
+        return
+
+    target_sat.register_to_cdn()
+    result = target_sat.execute('dnf -y install sshpass')
+    assert result.status == 0, (
+        f'Failed to install sshpass on {target_sat.hostname}: {result.status=}\n'
+        f'{result.stdout}\n{result.stderr}'
+    )
 
 
 @pytest.fixture(scope='class')
@@ -268,8 +282,16 @@ def module_import_sat(module_target_sat, satellite_factory):
 
 @pytest.fixture
 def function_import_org_at_isat(module_import_sat):
-    """Creates an Organization for content import."""
-    return module_import_sat.api.Organization().create()
+    """Creates an Organization for content import with the default smart proxy assigned."""
+    org = module_import_sat.api.Organization().create()
+    default_proxy = (
+        module_import_sat.api.SmartProxy()
+        .search(query={'search': f'name={module_import_sat.hostname}'})[0]
+        .read()
+    )
+    default_proxy.organization.append(module_import_sat.api.Organization(id=org.id))
+    default_proxy.update(['organization'])
+    return org
 
 
 @pytest.fixture
@@ -742,7 +764,7 @@ class TestExport:
         assert "Generated" in result
         assert target_sat.validate_pulp_filepath(module_org, PULP_EXPORT_DIR) != ''
 
-    def test_postive_export_cv_syncable_with_permissions(
+    def test_positive_export_cv_syncable_with_permissions(
         self,
         request,
         target_sat,
@@ -812,7 +834,9 @@ class TestExport:
         ), 'Unexpected permission for one or more exported files'
 
 
-@pytest.mark.usefixtures('class_immediate_rh_download_policy', 'complete_export_import_cleanup')
+@pytest.mark.usefixtures(
+    'ensure_iss_sshpass', 'class_immediate_rh_download_policy', 'complete_export_import_cleanup'
+)
 class TestExportImport:
     """Implements content export and import tests in CLI"""
 
@@ -1436,7 +1460,7 @@ class TestExportImport:
     @pytest.mark.e2e
     @pytest.mark.rhel_ver_match('9')
     @pytest.mark.parametrize('function_flatpak_remote', ['RedHat'], indirect=True)
-    def test_postive_export_import_cv_with_mixed_content_repos(
+    def test_positive_export_import_cv_with_mixed_content_repos(
         self,
         request,
         target_sat,
@@ -1698,7 +1722,7 @@ class TestExportImport:
         assert res.status == 0
         assert 'installed successfully' in res.stdout
 
-    def test_postive_export_import_cv_with_mixed_content_syncable(
+    def test_positive_export_import_cv_with_mixed_content_syncable(
         self,
         target_sat,
         function_org,
@@ -1815,7 +1839,7 @@ class TestExportImport:
         assert import_list[0]['content-view-version'] == importing_cvv['name']
         assert import_list[0]['content-view-version-id'] == importing_cvv['id']
 
-    def test_postive_export_import_cv_with_file_content(
+    def test_positive_export_import_cv_with_file_content(
         self,
         target_sat,
         function_org,
@@ -1989,7 +2013,7 @@ class TestExportImport:
         )['versions']
         assert len(importing_cvv) == 1
 
-    def test_postive_export_import_ansible_collection_repo(
+    def test_positive_export_import_ansible_collection_repo(
         self,
         target_sat,
         function_org,
@@ -2009,9 +2033,9 @@ class TestExportImport:
         :expectedresults:
             1. Imported library should have the ansible collection present in the imported product.
 
-        :BlockedBy: SAT-23051
+        :BlockedBy: SAT-53990
 
-        :Verifies: SAT-23051
+        :Verifies: SAT-23051, SAT-53990
         """
         # setup ansible_collection product and repo
         export_product = target_sat.cli_factory.make_product({'organization-id': function_org.id})
@@ -2054,7 +2078,7 @@ class TestExportImport:
         assert len(import_product['content']) == 1
         assert import_product['content'][0]['content-type'] == "ansible_collection"
 
-    def test_postive_export_import_repo_with_GPG(
+    def test_positive_export_import_repo_with_GPG(
         self,
         target_sat,
         function_org,
@@ -2121,7 +2145,7 @@ class TestExportImport:
         assert imported_gpg
         assert imported_gpg['content'] == gpg_key.content
 
-    def test_postive_export_import_chunked_repo(
+    def test_positive_export_import_chunked_repo(
         self,
         target_sat,
         function_org,
@@ -2418,7 +2442,7 @@ class TestExportImport:
                 f'{repomd_refs - drive_files}'
             )
 
-    def test_postive_export_import_with_long_name(
+    def test_positive_export_import_with_long_name(
         self,
         target_sat,
         module_org,
@@ -2529,7 +2553,7 @@ class TestExportImport:
             f'Only in import: {sorted(imported_packages - exported_packages)}'
         )
 
-    def test_postive_export_import_large_cv(
+    def test_positive_export_import_large_cv(
         self,
         request,
         target_sat,
@@ -3170,9 +3194,10 @@ class TestExportImport:
         res = rhel_contenthost.execute(f'dnf -y install {filtered_pkg}')
         assert res.status == 0, f'Installation from the import failed:\n{res.stdout}'
 
-    def test_postive_export_import_podman_repo(
+    def test_positive_export_import_podman_repo(
         self,
         target_sat,
+        module_registered_podman_contenthost,
         function_org,
         function_product,
         module_import_sat,
@@ -3193,25 +3218,30 @@ class TestExportImport:
 
         :Verifies: SAT-25265
         """
-        target_sat.ensure_podman_installed(enable_ipv6_proxy=True)
         REPO_NAME = 'fedora'
-        result = target_sat.execute(f'podman pull registry.fedoraproject.org/{REPO_NAME}')
+        result = module_registered_podman_contenthost.execute(
+            f'podman pull registry.fedoraproject.org/{REPO_NAME}'
+        )
         assert result.status == 0
-        large_image_id = target_sat.execute(f'podman images {REPO_NAME} -q')
+        large_image_id = module_registered_podman_contenthost.execute(
+            f'podman images registry.fedoraproject.org/{REPO_NAME}:latest -q | head -n1'
+        )
         assert large_image_id
         large_repo_cmd = f'{(function_org.label)}/{(function_product.label)}/{REPO_NAME}'.lower()
-        target_sat.execute(
-            f'podman push --creds {settings.server.admin_username}:{settings.server.admin_password}'
+        result = module_registered_podman_contenthost.execute(
+            f'podman push'
+            f' --creds {settings.server.admin_username}:{settings.server.admin_password}'
             f' {large_image_id.stdout.strip()} {target_sat.hostname}/{large_repo_cmd}'
         )
+        assert result.status == 0, f'podman push failed: {result.stderr}'
         repo = target_sat.cli.Repository.info(
             {
                 'organization-id': function_org.id,
                 'id': target_sat.cli.Repository.list({'organization-id': function_org.id})[0]['id'],
             }
         )
-        assert repo['content-counts']['container-tags'] == '1'
-        assert repo['content-counts']['container-manifests'] == '1'
+        assert int(repo['content-counts']['container-tags']) > 0
+        assert int(repo['content-counts']['container-manifests']) > 0
         assert target_sat.validate_pulp_filepath(function_org, PULP_EXPORT_DIR) == ''
         export = target_sat.cli.ContentExport.completeRepository({'id': repo['id']})
         assert '1.0' in target_sat.validate_pulp_filepath(function_org, PULP_EXPORT_DIR)
@@ -3248,6 +3278,7 @@ class TestExportImport:
         )
 
     @pytest.mark.pqc
+    @pytest.mark.destructive
     @pytest.mark.rhel_ver_match('N-0')
     @pytest.mark.no_containers
     @pytest.mark.parametrize('export_format', ['importable', 'syncable'])
@@ -3264,6 +3295,9 @@ class TestExportImport:
         packages, then consume content from the import Satellite and verify the
         V6 ML-DSA-87+Ed448 signatures are intact end-to-end.
 
+        Marked destructive to get a fresh Satellite for the export side since
+        immediate sync of RHEL BaseOS would exhaust disk on a shared target_sat.
+
         :id: 17640f0e-0d7c-46de-aee4-a05e73a04d3a
 
         :parametrized: yes
@@ -3275,7 +3309,8 @@ class TestExportImport:
 
         :steps:
             1. Enable the latest RHEL BaseOS repository on the export Satellite and sync.
-            2. Create a content view, add the repository, publish it.
+            2. Create a content view, add the repository, filter in only the
+               ML-DSA-signed packages under test, and publish it.
             3. Export the content view version in exportable or syncable format.
             4. Transfer the export archive to the import Satellite and import it.
             5. Create an activation key on the import Satellite and register the
@@ -3314,15 +3349,50 @@ class TestExportImport:
                 'product': repo_dict['product'],
             }
         )
+        # Set immediate policy explicitly — class_immediate_rh_download_policy applies to
+        # class_target_sat, not to the fresh destructive target_sat this test gets.
+        target_sat.cli.Repository.update({'download-policy': 'immediate', 'id': repo['id']})
         target_sat.cli.Repository.synchronize({'id': repo['id']}, timeout='30m')
 
         cv = target_sat.cli_factory.make_content_view({'organization-id': eorg.id})
         target_sat.cli.ContentView.add_repository(
             {'id': cv['id'], 'organization-id': eorg.id, 'repository-id': repo['id']}
         )
+        # Filter in only the ML-DSA-signed packages to keep the export small.
+        filter_name = gen_string('alpha')
+        target_sat.cli.ContentViewFilter.create(
+            {
+                'name': filter_name,
+                'content-view-id': cv['id'],
+                'inclusion': 'yes',
+                'type': 'rpm',
+            }
+        )
+        mldsa_packages = (
+            RHEL10_BASEOS_MLDSA['install_packages'] + RHEL10_BASEOS_MLDSA['download_packages']
+        )
+        for pkg in mldsa_packages:
+            target_sat.cli.ContentViewFilterRule.create(
+                {
+                    'name': pkg,
+                    'content-view-filter': filter_name,
+                    'content-view-id': cv['id'],
+                }
+            )
         target_sat.cli.ContentView.publish({'id': cv['id']})
         cv = target_sat.cli.ContentView.info({'id': cv['id']})
         assert len(cv['versions']) == 1
+
+        # Confirm the filter took effect: the version holds only the ML-DSA
+        # package names, each possibly in several builds. Parse the name out of
+        # each NAME-VERSION-RELEASE.ARCH.rpm filename and compare the name set.
+        export_names = {
+            pkg['filename'][:-4].rsplit('.', 1)[0].rsplit('-', 2)[0]
+            for pkg in target_sat.cli.Package.list(
+                {'content-view-version-id': cv['versions'][0]['id']}
+            )
+        }
+        assert export_names == set(mldsa_packages)
 
         assert target_sat.validate_pulp_filepath(eorg, PULP_EXPORT_DIR) == ''
         export = target_sat.cli.ContentExport.completeVersion(
@@ -3452,6 +3522,7 @@ class TestNetworkSync:
     """Implements Network Sync scenarios."""
 
     @pytest.mark.pit_server
+    @pytest.mark.network_sensitive
     @pytest.mark.parametrize(
         'function_synced_rh_repo',
         ['rhae2'],

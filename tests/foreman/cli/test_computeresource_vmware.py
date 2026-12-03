@@ -24,8 +24,8 @@ pytestmark = pytest.mark.foreman_installer
 
 @pytest.mark.e2e
 @pytest.mark.upgrade
-@pytest.mark.parametrize('vmware', ['vmware7', 'vmware8'], indirect=True)
-def test_positive_vmware_cr_end_to_end(request, target_sat, module_org, module_location, vmware):
+@pytest.mark.parametrize('vmware', ['vmware8'], indirect=True)
+def test_positive_vmware_cr_end_to_end(target_sat, module_org, module_location, vmware):
     """Create, Read, Update and Delete VMware compute resources
 
     :id: 96faae3f-bc64-4147-a9fc-09c858e0a68f
@@ -38,8 +38,6 @@ def test_positive_vmware_cr_end_to_end(request, target_sat, module_org, module_l
 
     :CaseImportance: Critical
     """
-    if 'vmware7' in request.node.callspec.id and target_sat.is_fips_enabled():
-        pytest.skip('VMware 7 is not supported in FIPS mode')
     cr_name = gen_string('alpha')
     # Create
     vmware_cr = target_sat.cli.ComputeResource.create(
@@ -81,7 +79,7 @@ def test_positive_vmware_cr_end_to_end(request, target_sat, module_org, module_l
 @pytest.mark.e2e
 @pytest.mark.on_premises_provisioning
 @pytest.mark.parametrize('setting_update', ['destroy_vm_on_host_delete=True'], indirect=True)
-@pytest.mark.parametrize('vmware', ['vmware7', 'vmware8'], indirect=True)
+@pytest.mark.parametrize('vmware', ['vmware8'], indirect=True)
 @pytest.mark.parametrize('pxe_loader', ['bios', 'uefi', 'secureboot'], indirect=True)
 @pytest.mark.parametrize('provision_method', ['build', 'bootdisk'])
 @pytest.mark.rhel_ver_match('[7]')
@@ -134,7 +132,7 @@ def test_positive_provision_end_to_end(
             'mac': None,
             'compute-attributes': f'cluster={settings.vmware.cluster},'
             f'path=/Datacenters/{settings.vmware.datacenter}/vm/,'
-            'scsi_controller_type=VirtualLsiLogicController,'
+            'scsi_controller_type=ParaVirtualSCSIController,'
             f'guest_id=rhel7_64Guest,firmware={pxe_loader.vm_firmware},'
             'cpus=1,memory_mb=6000, start=1',
             'interface': f'compute_type=VirtualVmxnet3,'
@@ -172,7 +170,7 @@ def test_positive_provision_end_to_end(
 @pytest.mark.e2e
 @pytest.mark.on_premises_provisioning
 @pytest.mark.parametrize('setting_update', ['destroy_vm_on_host_delete=True'], indirect=True)
-@pytest.mark.parametrize('vmware', ['vmware7', 'vmware8'], indirect=True)
+@pytest.mark.parametrize('vmware', ['vmware8'], indirect=True)
 @pytest.mark.rhel_ver_match('[8]')
 def test_positive_image_provision_end_to_end(
     request,
@@ -208,29 +206,30 @@ def test_positive_image_provision_end_to_end(
     """
     sat = module_provisioning_sat.sat
     hostname = gen_string('alpha').lower()
-    host = sat.cli.Host.create(
-        {
-            'name': hostname,
-            'organization': module_sca_manifest_org.name,
-            'location': module_location.name,
-            'hostgroup': module_vmware_hostgroup.name,
-            'compute-resource-id': module_vmware_cr.id,
-            'image': module_vmware_image.name,
-            'ip': None,
-            'mac': None,
-            #'parameters': 'name=package_upgrade,type=boolean,value=false',
-            'typed-parameters': r'name=package_upgrade\,value=false\,parameter_type=boolean',
-            'compute-attributes': f'cluster={settings.vmware.cluster},'
-            f'path=/Datacenters/{settings.vmware.datacenter}/vm/,'
-            'scsi_controller_type=VirtualLsiLogicController,'
-            'guest_id=rhel8_64Guest,firmware=automatic,virtual_tpm=true'
-            'cpus=1,memory_mb=6000, start=1',
-            'interface': 'compute_type=VirtualVmxnet3,'
-            f'compute_network=VLAN {settings.provisioning.vlan_id}',
-            'volume': f'name=Hard disk,size_gb=10,thin=true,eager_zero=false,storage_pod={settings.vmware.datastore_cluster}',
-            'provision-method': 'image',
-        }
-    )
+    with sat.hammer_api_timeout():
+        host = sat.cli.Host.create(
+            {
+                'name': hostname,
+                'organization': module_sca_manifest_org.name,
+                'location': module_location.name,
+                'hostgroup': module_vmware_hostgroup.name,
+                'compute-resource-id': module_vmware_cr.id,
+                'image': module_vmware_image.name,
+                'ip': None,
+                'mac': None,
+                #'parameters': 'name=package_upgrade,type=boolean,value=false',
+                'typed-parameters': r'name=package_upgrade\,value=false\,parameter_type=boolean',
+                'compute-attributes': f'cluster={settings.vmware.cluster},'
+                f'path=/Datacenters/{settings.vmware.datacenter}/vm/,'
+                'scsi_controller_type=VirtualLsiLogicController,'
+                'guest_id=rhel8_64Guest,firmware=automatic,virtual_tpm=true'
+                'cpus=1,memory_mb=6000, start=1',
+                'interface': 'compute_type=VirtualVmxnet3,'
+                f'compute_network=VLAN {settings.provisioning.vlan_id}',
+                'volume': f'name=Hard disk,size_gb=10,thin=true,eager_zero=false,storage_pod={settings.vmware.datastore_cluster}',
+                'provision-method': 'image',
+            }
+        )
     # teardown
     request.addfinalizer(lambda: sat.provisioning_cleanup(host['name'], interface='CLI'))
 

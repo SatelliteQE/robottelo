@@ -6,7 +6,7 @@
 
 :CaseComponent: Repositories
 
-:team: Artemis
+:team: Phoenix
 
 :CaseImportance: High
 
@@ -21,9 +21,10 @@ from urllib.parse import urljoin, urlparse, urlunparse
 
 from fauxfactory import gen_string
 from nailgun import client
-from nailgun.entity_mixins import TaskFailedError, call_entity_method_with_timeout
+from nailgun.entity_mixins import TaskFailedError
 import pytest
 from requests.exceptions import HTTPError
+from wait_for import wait_for
 
 from robottelo import constants
 from robottelo.config import settings
@@ -488,21 +489,20 @@ class TestRepository:
         [
             {'content_type': content_type, 'download_policy': 'on_demand'}
             for content_type in constants.REPO_TYPE
-            if content_type not in ['yum', 'docker', 'deb', 'file']
+            if content_type not in ['yum', 'docker', 'deb', 'file', 'python']
         ],
         indirect=True,
         ids=lambda x: x['content_type'],
     )
     def test_negative_create_repos_with_download_policy(self, repo_options, target_sat):
-        """Verify that non-YUM, non-docker, non-debian, and non-file repositories cannot be created with
-        download policy
+        """Verify that repositories not supporting download policy cannot be created with one
 
         :id: 8a59cb31-164d-49df-b3c6-9b90634919ce
 
         :parametrized: yes
 
-        :expectedresults: Non-YUM & non-docker repositories are not created with on_demand download
-            policy
+        :expectedresults: Repositories that do not support download policy are not created with
+            on_demand download policy
 
         :CaseImportance: Critical
         """
@@ -1069,20 +1069,28 @@ class TestRepository:
             reposet=constants.REPOSET['rhst7'],
             releasever=None,
         )
-        call_entity_method_with_timeout(target_sat.api.Repository(id=repo_id).sync, timeout=1500)
-        with target_sat.session.shell() as sh:
-            sh.send('foreman-rake console')
-            time.sleep(30)  # sleep to allow time for console to open
-            sh.send(f'::Katello::Repository.find({repo_id}).version_href')
-            time.sleep(3)  # give enough time for the command to complete
-        results = sh.result
-        identifier = results.stdout.split('version_href\n"', 1)[1].split('version')[0]
-        target_sat.execute(
-            f'curl -X DELETE {target_sat.url}/{identifier}'
-            f' --cert /etc/foreman/client_cert.pem'
-            f' --key /etc/foreman/client_key.pem'
+        repo = target_sat.api.Repository(id=repo_id)
+        repo.sync(timeout=1500)
+        version_href = repo.read_json()['version_href']
+        repository_href = target_sat.pulp_api(version_href)['repository']
+        # Deliberately corrupt the backend state so correct_repositories has work to do.
+        deletion_task_href = target_sat.pulp_api(repository_href, method='DELETE')['task']
+        deletion_task, _ = wait_for(
+            lambda: target_sat.pulp_api(deletion_task_href),
+            fail_condition=lambda task: (
+                task['state'] not in ('completed', 'failed', 'canceled', 'skipped')
+            ),
+            timeout=300,
+            delay=2,
         )
-        command_output = target_sat.execute('foreman-rake katello:correct_repositories COMMIT=true')
+        assert deletion_task['state'] == 'completed', (
+            f'Pulp task {deletion_task_href} ended in {deletion_task["state"]}: '
+            f'{deletion_task.get("error")}'
+        )
+        command_output = target_sat.execute(
+            'podman exec foreman foreman-rake katello:correct_repositories COMMIT=true'
+        )
+        assert command_output.status == 0, command_output.stderr
         assert 'Recreating' in command_output.stdout
         assert 'TaskError' not in command_output.stdout
 
@@ -1377,15 +1385,18 @@ class TestRepositorySync:
             releasever=None,
         )
         target_sat.api.Repository(id=repo_id).sync()
-        prod_log_out = target_sat.execute(
-            'sudo -u postgres psql -d foreman -c "select class,execution_plan_uuid,input '
-            'from dynflow_actions where input LIKE \'%"contents_changed":null%\''
-            ' AND class = \'Actions::Katello::Repository::Sync\';"'
+        assert (
+            target_sat.query_db(
+                "select class,execution_plan_uuid,input "
+                "from dynflow_actions where input LIKE '%\"contents_changed\":null%'"
+                " AND class = 'Actions::Katello::Repository::Sync'"
+            )
+            == []
         )
-        assert prod_log_out.status == 0
-        assert "(0 rows)" in prod_log_out.stdout
 
-    def test_positive_validate_async_operation_response(self, module_sca_manifest_org, target_sat):
+    def test_positive_validate_async_operation_response(
+        self, function_sca_manifest_org, target_sat
+    ):
         """Verify that RefreshDistribution action properly tracks Pulp tasks via AsyncOperationResponse.
 
         :id: 84dc1de1-2b9c-4545-8ced-4a6f0857b745
@@ -1405,32 +1416,32 @@ class TestRepositorySync:
         # Enable and sync a Red Hat repository
         repo_id = target_sat.api_factory.enable_rhrepo_and_fetchid(
             basearch='x86_64',
-            org_id=module_sca_manifest_org.id,
+            org_id=function_sca_manifest_org.id,
             product=constants.PRDS['rhel'],
             repo=constants.REPOS['rhst7']['name'],
             reposet=constants.REPOSET['rhst7'],
             releasever=None,
         )
-        target_sat.api.Repository(id=repo_id).sync()
 
-        # Wait for sync task to complete and get the task
-        task = target_sat.wait_for_tasks(
+        # Ensure the distribution exists before the first sync updates it.
+        target_sat.wait_for_tasks(
             search_query=(
-                f'label = Actions::Katello::Repository::Sync and resource_id = {repo_id}'
-                f' and organization_id = {module_sca_manifest_org.id}'
+                'label = Actions::Katello::Repository::MetadataGenerate'
+                f' and resource_id = {repo_id}'
+                ' and resource_type = Katello::Repository'
             ),
-            search_rate=20,
-            max_tries=15,
+            search_rate=10,
+            max_tries=6,
         )
-        assert len(task) == 1, f'Expected 1 sync task to be found, got {task}'
-        task_id = task[0].id
+        sync_task = target_sat.api.Repository(id=repo_id).sync()
+        task_id = sync_task['id']
 
-        # Query RefreshDistribution action output using foreman-rake console
+        # Print RefreshDistribution action output using foreman-rake console
         rake_command = (
             f"task = ForemanTasks::Task.find('{task_id}'); "
             "refresh_dist_action = task.execution_plan.actions.find do |action| "
             "action.class.name == 'Actions::Pulp3::Repository::RefreshDistribution' end; "
-            "refresh_dist_action.output;"
+            "p refresh_dist_action.output;"
         )
         output = target_sat.execute(f'echo "{rake_command}" | foreman-rake console')
 
@@ -1604,11 +1615,13 @@ class TestDockerRepository:
             {
                 'large_repo': {
                     'content_type': 'docker',
-                    'docker_upstream_name': settings.container.docker.repo_upstream_name,
+                    'docker_upstream_name': settings.container_repo.registries.redhat.repos_to_sync[
+                        0
+                    ],
                     'name': gen_string('alphanumeric', 10),
-                    'url': settings.container.rh.registry_hub,
-                    'upstream_username': settings.subscription.rhn_username,
-                    'upstream_password': settings.subscription.rhn_password,
+                    'url': settings.container_repo.registries.redhat.url,
+                    'upstream_username': settings.container_repo.registries.redhat.username,
+                    'upstream_password': settings.container_repo.registries.redhat.password,
                 }
             }
         ),
@@ -1623,7 +1636,7 @@ class TestDockerRepository:
             1. Create new product
             2. Create docker repo with:
                 a. URL - https://registry.redhat.io
-                b. Repo - openshift3/logging-elasticsearch
+                b. Repo - from container_repo.registries.redhat.repos_to_sync
             3. Sync repo
             4. Cancel sync
             5. Assert sync has stopped
@@ -2294,7 +2307,7 @@ class TestSRPMRepositoryIgnoreContent:
 
     :customerscenario: true
 
-    :team: Artemis
+    :team: Phoenix
 
     :BZ: 1673215
     """
@@ -2483,6 +2496,41 @@ class TestFileRepository:
             f'Expected HTTP 200 for {iso_path}, got {result.stdout.strip()}'
         )
 
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized([{'content_type': 'file', 'url': repo_constants.CUSTOM_FILE_REPO}]),
+        indirect=True,
+    )
+    def test_positive_sync_file_repo_with_skip_metadata_check(self, repo, target_sat):
+        """Verify skip_metadata_check parameter is accepted for file repositories
+
+        :id: 55feff08-7705-4f47-885a-1e1ba7b13c38
+
+        :steps:
+            1. Create a file repository
+            2. Sync the repository normally
+            3. Sync again with skip_metadata_check=True
+
+        :expectedresults:
+            1. Initial sync succeeds
+            2. Sync with skip_metadata_check succeeds without error
+            3. Previously would error with "Cannot skip metadata check on non-yum/deb repositories"
+
+        :Verifies: SAT-49549
+        """
+        # Initial sync
+        repo.sync()
+        repo = repo.read()
+        assert repo.content_counts['file'] > 0, 'Repository should contain files after sync'
+
+        # Sync with skip_metadata_check - should not raise an error
+        result = repo.sync(data={'skip_metadata_check': True})
+        assert result, 'Sync with skip_metadata_check should succeed'
+
+        # Verify repository still has content
+        repo = repo.read()
+        assert repo.content_counts['file'] > 0, 'Repository should still contain files'
+
 
 @pytest.mark.skip_if_not_set('container_repo')
 class TestTokenAuthContainerRepository:
@@ -2641,7 +2689,7 @@ class TestPythonRepository:
 
         :id: e521a7a4-2502-4fe2-b297-a13fc99e679f
 
-        :BlockedBy: SAT-23430
+        :BlockedBy: SAT-36514
 
         :steps:
             1. Sync python repo
@@ -2653,3 +2701,287 @@ class TestPythonRepository:
         :CaseAutomation: Automated
         """
         repo.sync()
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        [
+            {
+                'content_type': constants.REPO_TYPE['python'],
+                'url': 'https://pypi.org',
+                'download_policy': policy,
+                'generic_remote_options': '{"includes":["pulp-python"]}',
+            }
+            for policy in constants.DOWNLOAD_POLICIES
+        ],
+        indirect=True,
+        ids=lambda x: x['download_policy'],
+    )
+    def test_positive_create_with_download_policy(self, repo_options, repo):
+        """Create Python repositories with available download policies.
+
+        :id: 08ca23cd-cb5f-458b-b769-f59923e19eb0
+
+        :parametrized: yes
+
+        :Verifies: SAT-36510
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo with each download policy (on_demand, immediate)
+
+        :expectedresults: Python repo is created with the specified download policy
+        """
+        assert repo.download_policy == repo_options['download_policy']
+
+    def test_positive_download_policy_lifecycle(self, module_org, module_product, target_sat):
+        """Verify the default and updated download policies through Python repository syncs.
+
+        :id: da18fdfc-20df-4d95-bfb9-ecca9275fe4f
+
+        :Verifies: SAT-36510
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo without specifying a download policy.
+            2. Sync the repository and verify that its Pulp remote uses the default policy.
+               -> Specify shelf-reader in the includes to limit the number of synced packages.
+            3. Update the repository to the other supported download policy.
+            4. Sync the repository again and verify that its Pulp remote uses the new policy.
+
+        :expectedresults: The Python repo syncs successfully with both the default and updated
+            download policies.
+
+        :CaseImportance: Critical
+        """
+        default_dl_policy = target_sat.api.Setting().search(
+            query={'search': 'name=default_download_policy'}
+        )
+        assert default_dl_policy
+        default_policy = default_dl_policy[0].value
+        updated_policy = 'on_demand' if default_policy == 'immediate' else 'immediate'
+
+        repo = target_sat.api.Repository(
+            content_type=constants.REPO_TYPE['python'],
+            includes=['shelf-reader'],
+            organization=module_org,
+            product=module_product,
+            url=settings.repos.python.pypi.url,
+        ).create()
+        assert repo.download_policy == default_policy
+
+        repo.sync()
+        repo = repo.read()
+        assert repo.content_counts['python_package'] > 0
+
+        remote_href = target_sat.execute(
+            f'echo "::Katello::Repository.find({repo.id}).remote_href" | foreman-rake console'
+        ).stdout.split('"')[1]
+        remote = target_sat.pulp_api(remote_href)
+        assert remote['policy'] == default_policy
+
+        repo.download_policy = updated_policy
+        repo = repo.update(['download_policy'])
+        assert repo.download_policy == updated_policy
+
+        repo.sync()
+        repo = repo.read()
+        assert repo.content_counts['python_package'] > 0
+
+        remote = target_sat.pulp_api(remote_href)
+        assert remote['policy'] == updated_policy
+
+    @staticmethod
+    def _synced_packages(repo, target_sat):
+        """Return a set of (name, package_type) pairs synced into the repository.
+
+        Katello only reports an aggregate python_package count, so the individual units are
+        listed to tell apart which projects and distribution types were synced. Nailgun has
+        no python_packages() yet, so the endpoint is requested directly.
+        """
+        response = client.get(
+            f'{target_sat.url}/katello/api/repositories/{repo.id}/python_packages',
+            **target_sat.nailgun_cfg.get_client_kwargs(),
+        )
+        response.raise_for_status()
+        return {
+            (pkg['name'], pkg['additional_metadata']['package_type'])
+            for pkg in response.json()['results']
+        }
+
+    def test_positive_sync_with_includes(self, module_org, module_product, target_sat):
+        """Sync a Python repository restricted to a subset of the upstream projects.
+
+        :id: 3871fbf9-0264-4c5b-8c40-571aa8bc77a3
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo that includes a single upstream project.
+            2. Sync the repository.
+            3. Read the synced units from Pulp.
+
+        :expectedresults: Only the included project is synced, although the upstream URL
+            offers more of them.
+
+        :CaseImportance: Critical
+        """
+        repo = target_sat.api.Repository(
+            content_type=constants.REPO_TYPE['python'],
+            includes=['shelf-reader'],
+            organization=module_org,
+            product=module_product,
+            url=settings.repos.python.pypi.url,
+        ).create()
+
+        repo.sync()
+        repo = repo.read()
+        assert repo.content_counts['python_package'] > 0
+
+        synced_names = {name for name, _ in self._synced_packages(repo, target_sat)}
+        assert synced_names == {'shelf-reader'}, (
+            f'Expected only the included project to be synced, got: {synced_names}'
+        )
+
+    def test_positive_sync_with_excludes(self, module_org, module_product, target_sat):
+        """Sync a Python repository that excludes one of the included projects.
+
+        :id: 7ac276de-ed04-4ac2-a606-e5c7aae33d38
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo including two upstream projects and excluding one of them.
+            2. Sync the repository.
+            3. Read the synced units from Pulp.
+
+        :expectedresults: The excluded project is not synced, the remaining one is.
+
+        :CaseImportance: Critical
+        """
+        repo = target_sat.api.Repository(
+            content_type=constants.REPO_TYPE['python'],
+            includes=['shelf-reader', 'celery'],
+            excludes=['celery'],
+            organization=module_org,
+            product=module_product,
+            url=settings.repos.python.pypi.url,
+        ).create()
+
+        repo.sync()
+        repo = repo.read()
+        assert repo.content_counts['python_package'] > 0
+
+        synced_names = {name for name, _ in self._synced_packages(repo, target_sat)}
+        assert synced_names == {'shelf-reader'}, (
+            f'Expected the excluded project to be filtered out, got: {synced_names}'
+        )
+
+    def test_positive_sync_with_package_types(self, module_org, module_product, target_sat):
+        """Sync a Python repository restricted to a single distribution package type.
+
+        :id: fda8be23-fc48-42f1-b1a5-bfba06732e82
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo for a project that upstream offers as both an sdist and a
+               bdist_wheel, restricted to sdist only.
+            2. Sync the repository.
+            3. Read the synced units from Pulp.
+
+        :expectedresults: Only the sdist distribution is synced, the wheel is filtered out.
+
+        :CaseImportance: High
+        """
+        repo = target_sat.api.Repository(
+            content_type=constants.REPO_TYPE['python'],
+            includes=['shelf-reader'],
+            package_types=['sdist'],
+            organization=module_org,
+            product=module_product,
+            url=settings.repos.python.pypi.url,
+        ).create()
+
+        repo.sync()
+        repo = repo.read()
+        assert repo.content_counts['python_package'] > 0
+
+        synced_types = {pkg_type for _, pkg_type in self._synced_packages(repo, target_sat)}
+        assert synced_types == {'sdist'}, (
+            f'Expected only sdist distributions to be synced, got: {synced_types}'
+        )
+
+    @pytest.mark.rhel_ver_match([settings.content_host.default_rhel_version])
+    def test_positive_install_package_on_host(
+        self, module_org, module_product, rhel_contenthost, target_sat
+    ):
+        """Install a Python package on a host from a synced Python repository.
+
+        :id: f6cf284e-2e3f-4dbf-a237-1ea7ded9438b
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create and sync a Python repo providing the pytz project.
+            2. Install pip on a host and add the Satellite CA to its trust store.
+            3. Point pip at the repository's PyPI index, install the package and import it.
+
+        :expectedresults: The package is installed on the host from the Satellite-hosted
+            index over a verified TLS connection, and is importable.
+
+        :CaseImportance: High
+        """
+        repo = target_sat.api.Repository(
+            content_type=constants.REPO_TYPE['python'],
+            includes=['pytz'],
+            organization=module_org,
+            product=module_product,
+            url=settings.repos.python.pypi.url,
+        ).create()
+
+        repo.sync()
+        repo = repo.read()
+        assert repo.content_counts['python_package'] > 0
+
+        # The PEP 503 index lives under /pypi/, not under the /pulp/content/ path that
+        # serves the artifacts themselves.
+        index_url = (
+            f'{target_sat.url}/pypi/{module_org.label}/Library/custom/'
+            f'{module_product.read().label}/{repo.label}/simple/'
+        )
+
+        # A freshly deployed host carries no enabled repositories, so pip has to come from
+        # the base OS repos before it can be pointed at Satellite.
+        rhel_contenthost.create_custom_repos(
+            **getattr(settings.repos, f'rhel{rhel_contenthost.os_version.major}_os')
+        )
+        assert rhel_contenthost.execute('dnf install -y python3-pip').status == 0
+
+        # Trust the Satellite CA so the index is fetched over a verified TLS connection.
+        # pip ships its own certifi bundle, so point it at the system store explicitly.
+        ca_trust = rhel_contenthost.execute(
+            'curl -o /etc/pki/ca-trust/source/anchors/katello-server-ca.crt '
+            f'http://{target_sat.hostname}/pub/katello-server-ca.crt && update-ca-trust extract'
+        )
+        assert ca_trust.status == 0, f'Failed to trust the Satellite CA: {ca_trust.stderr}'
+
+        # Install into an empty directory so pip has to fetch from the index rather than
+        # report an already-satisfied requirement from the host's site-packages.
+        install_dir = '/tmp/python_repo_install'
+        assert rhel_contenthost.execute(f'rm -rf {install_dir}').status == 0
+
+        result = rhel_contenthost.execute(
+            f'pip3 install --target {install_dir} --no-cache-dir --index-url {index_url} '
+            '--cert /etc/pki/tls/certs/ca-bundle.crt pytz'
+        )
+        assert result.status == 0, f'pip install failed: {result.stderr}'
+        assert 'Downloading' in result.stdout, (
+            f'Expected the package to be downloaded from the index, got: {result.stdout}'
+        )
+
+        assert (
+            rhel_contenthost.execute(f'PYTHONPATH={install_dir} python3 -c "import pytz"').status
+            == 0
+        )

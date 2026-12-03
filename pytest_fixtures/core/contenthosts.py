@@ -161,6 +161,25 @@ def mod_content_hosts(request):
         yield hosts
 
 
+@pytest.fixture(scope='module')
+def module_registered_contenthost(
+    module_target_sat,
+    module_rhel_contenthost,
+    module_sca_manifest_org,
+    module_location,
+    module_activation_key,
+):
+    """A module-level fixture that registers a content host to Satellite."""
+    result = module_rhel_contenthost.register(
+        target=module_target_sat,
+        org=module_sca_manifest_org,
+        loc=module_location,
+        activation_keys=[module_activation_key.name],
+    )
+    assert result.status == 0, f'Failed to register host: {result.stderr}'
+    return module_rhel_contenthost
+
+
 @pytest.fixture
 def registered_host(
     rhel_contenthost,
@@ -345,6 +364,42 @@ def module_container_contenthost(request, module_target_sat, module_org, module_
             == 0
         )
         yield host
+
+
+@pytest.fixture(scope='module')
+def module_podman_contenthost(request, module_target_sat):
+    """A RHEL content host with podman installed.
+
+    Provides the real user path for podman registry operations instead of running the podman client
+    on the Satellite or Capsule itself. Tests should register this host to the target registry in a
+    test-module-specific fixture.
+    """
+    ipv6 = module_target_sat.network_type == NetworkType.IPV6
+    request.param = {
+        "rhel_version": settings.content_host.default_rhel_version,
+        "distro": "rhel",
+        "no_containers": True,
+        "network": "ipv6" if ipv6 else "ipv4",
+    }
+    with contenthost_factory(request=request) as host:
+        host.ensure_podman_installed(enable_ipv6_proxy=ipv6)
+        yield host
+
+
+@pytest.fixture(scope='module')
+def module_registered_podman_contenthost(
+    module_podman_contenthost, module_target_sat, module_org, module_activation_key
+):
+    """A registered RHEL content host that trusts the Satellite's container registry."""
+    result = module_podman_contenthost.register(
+        module_org,
+        None,
+        module_activation_key.name,
+        module_target_sat,
+        setup_container_certs=True,
+    )
+    assert result.status == 0, f'Failed to register host: {result.stderr}'
+    return module_podman_contenthost
 
 
 @pytest.fixture(scope='module')

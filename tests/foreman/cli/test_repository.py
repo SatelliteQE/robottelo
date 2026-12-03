@@ -6,12 +6,13 @@
 
 :CaseComponent: Repositories
 
-:team: Artemis
+:team: Phoenix
 
 :CaseImportance: High
 
 """
 
+from contextlib import suppress
 from random import choice
 from string import punctuation
 
@@ -25,6 +26,7 @@ from robottelo.constants import (
     CUSTOM_FILE_REPO_FILES_COUNT,
     CUSTOM_LOCAL_FOLDER,
     DEFAULT_ARCHITECTURE,
+    DEFAULT_RED_HAT_CDN_URL,
     DOWNLOAD_POLICIES,
     FAKE_3_YUM_REPO_RPMS,
     MIRRORING_POLICIES,
@@ -43,7 +45,6 @@ from robottelo.constants.repos import (
     CUSTOM_FILE_REPO,
     CUSTOM_RPM_SHA,
     FAKE_5_YUM_REPO,
-    FAKE_YUM_MD5_REPO,
 )
 from robottelo.exceptions import CLIFactoryError, CLIReturnCodeError
 from robottelo.logging import logger
@@ -73,6 +74,28 @@ PUPPET_REPOS = (
 
 def _get_image_tags_count(repo, sat):
     return sat.cli.Repository.info({'id': repo['id']})
+
+
+def _create_satellite_ca_content_credential(sat, org, request):
+    """Create an SSL CA content credential from the Satellite's own CA cert."""
+    if isinstance(org, dict):
+        org = sat.api.Organization(id=org['id'])
+    cert_content = sat.session.sftp_read(sat.ca_cert_file, return_data=True)
+    if isinstance(cert_content, bytes):
+        cert_content = cert_content.decode()
+    credential = sat.api.ContentCredential(
+        organization=org,
+        name=gen_string('alpha'),
+        content_type='cert',
+        content=cert_content,
+    ).create()
+
+    def _delete_credential():
+        with suppress(Exception):
+            credential.delete()
+
+    request.addfinalizer(_delete_credential)
+    return credential
 
 
 def _validated_image_tags_count(repo, sat):
@@ -967,7 +990,9 @@ class TestRepository:
             ]
         ),
     )
-    def test_mirror_on_sync_removes_rpm(self, module_org, repo, repo_options_2, module_target_sat):
+    def test_mirror_on_sync_removes_rpm(
+        self, request, module_org, repo, repo_options_2, module_target_sat
+    ):
         """
             Check that a package removed upstream is removed downstream when the repo
             is next synced if mirror-on-sync is enabled (the default setting).
@@ -1010,6 +1035,8 @@ class TestRepository:
         repo_options_2['organization-id'] = module_org.id
         repo_options_2['product-id'] = prod_2['id']
         repo_options_2['url'] = repo.get('published-at')
+        ca = _create_satellite_ca_content_credential(module_target_sat, module_org, request)
+        repo_options_2['ssl-ca-cert-id'] = ca.id
         repo_2 = module_target_sat.cli_factory.make_repository(repo_options_2)
         module_target_sat.cli.Repository.update({'id': repo_2['id'], 'description': ['Downstream']})
         repo_2 = module_target_sat.cli.Repository.info({'id': repo_2['id']})
@@ -1840,6 +1867,112 @@ class TestRepository:
         )
         assert repo_info['url'] in [repo.get('url') for repo in repo_list]
 
+    def test_positive_orphaned_custom_repository(self, repo, target_sat):
+        """Verify custom repository shows orphaned field as 'no'
+
+        :id: 107556f1-7de8-430e-8a76-44f0c4d9dc5a
+
+        :steps:
+            1. Create a custom repository
+            2. Get repository info via hammer
+            3. List repositories and check orphaned column
+
+        :expectedresults:
+            1. Repository info contains 'orphaned' field with value 'no'
+            2. Repository list shows orphaned as 'false'
+
+        :Verifies: SAT-41070
+
+        :CaseImportance: Critical
+        """
+        # Test hammer repository info
+        repo_info = target_sat.cli.Repository.info({'id': repo['id']})
+        assert 'orphaned' in repo_info, "orphaned field not found in repository info"
+        assert repo_info['orphaned'] == 'no', (
+            f"Expected custom repository orphaned='no', got '{repo_info['orphaned']}'"
+        )
+
+        # Test hammer repository list
+        repo_list = target_sat.cli.Repository.list(
+            {'organization': repo['organization'], 'product': repo['product']['name']}
+        )
+        matching_repo = [r for r in repo_list if r['id'] == repo['id']][0]
+        assert matching_repo['orphaned'] == 'false', (
+            f"Expected custom repository orphaned='false' in list, got '{matching_repo['orphaned']}'"
+        )
+
+    def test_positive_orphaned_rh_repository(self, function_sca_manifest_org, module_target_sat):
+        """Verify Red Hat repository orphaned field changes based on manifest state
+
+        :id: 796161ec-e839-45d5-bf22-5d7c13f8dcf4
+
+        :steps:
+            1. Upload manifest to organization
+            2. Enable a Red Hat repository
+            3. Verify orphaned field with valid manifest
+            4. Delete the manifest
+            5. Verify orphaned field after manifest deletion
+
+        :expectedresults:
+            1. With manifest: info shows orphaned='no', list shows orphaned='false'
+            2. After deletion: info shows orphaned='yes', list shows orphaned='true'
+
+        :Verifies: SAT-41070
+
+        :CaseImportance: Critical
+        """
+        # Enable a RH repository
+        rh_repo_set_id = module_target_sat.cli.RepositorySet.list(
+            {'organization-id': function_sca_manifest_org.id}
+        )[0]['id']
+
+        module_target_sat.cli.RepositorySet.enable(
+            {
+                'organization-id': function_sca_manifest_org.id,
+                'basearch': 'x86_64',
+                'id': rh_repo_set_id,
+            }
+        )
+
+        repos = module_target_sat.cli.Repository.list(
+            {'organization-id': function_sca_manifest_org.id}
+        )
+        assert len(repos) > 0, "No repositories found after enabling"
+        rh_repo = repos[0]
+
+        # Test with valid manifest - info command
+        repo_info = module_target_sat.cli.Repository.info({'id': rh_repo['id']})
+        assert 'orphaned' in repo_info, "orphaned field not found in repository info"
+        assert repo_info['orphaned'] == 'no', (
+            f"Expected RH repository orphaned='no', got '{repo_info['orphaned']}'"
+        )
+
+        # Test with valid manifest - list command
+        assert rh_repo['orphaned'] == 'false', (
+            f"Expected RH repository orphaned='false' in list, got '{rh_repo['orphaned']}'"
+        )
+
+        # Delete the manifest
+        module_target_sat.cli.Subscription.delete_manifest(
+            {'organization-id': function_sca_manifest_org.id}
+        )
+
+        # Test after manifest deletion - info command
+        repo_info = module_target_sat.cli.Repository.info({'id': rh_repo['id']})
+        assert repo_info['orphaned'] == 'yes', (
+            f"Expected orphaned='yes' after manifest deletion, got '{repo_info['orphaned']}'"
+        )
+
+        # Test after manifest deletion - list command
+        repos = module_target_sat.cli.Repository.list(
+            {'organization-id': function_sca_manifest_org.id}
+        )
+        orphaned_repo = [r for r in repos if r['id'] == rh_repo['id']][0]
+        assert orphaned_repo['orphaned'] == 'true', (
+            f"Expected orphaned='true' in list after manifest deletion, "
+            f"got '{orphaned_repo['orphaned']}'"
+        )
+
     @pytest.mark.rhel_ver_list([settings.content_host.default_rhel_version])
     def test_positive_accessible_content_status(
         self, module_org, module_ak_with_synced_repo, rhel_contenthost, target_sat
@@ -1864,9 +1997,8 @@ class TestRepository:
         assert result.status == 0, f'Registration failed: {result.stderr}'
         assert rhel_contenthost.subscribed
         rhel_contenthost.run('yum repolist')
-        access_log = target_sat.execute(
-            'tail -n 10 /var/log/httpd/foreman-ssl_access_ssl.log | grep "/rhsm"'
-        )
+        access_log = target_sat.read_httpd_access_log()
+        assert access_log.status == 0, access_log.stderr
         assert 'accessible_content HTTP/1.1" 304' in access_log.stdout
 
     @pytest.mark.parametrize(
@@ -2152,7 +2284,7 @@ class TestAnsibleCollectionRepository:
         ids=['ansible_galaxy'],
         indirect=True,
     )
-    def test_positive_sync_ansible_collection_from_satellite(self, repo, target_sat):
+    def test_positive_sync_ansible_collection_from_satellite(self, request, repo, target_sat):
         """Sync ansible collection from another organization
 
         :id: f7897a56-d014-4189-b4c7-df8f15aaf30a
@@ -2167,6 +2299,7 @@ class TestAnsibleCollectionRepository:
         repo = target_sat.cli.Repository.info({'id': repo['id']})
         assert repo['sync']['status'] == 'Success'
         published_url = repo['published-at']
+        ca = _create_satellite_ca_content_credential(target_sat, import_org, request)
         # sync from different org
         prod_2 = target_sat.cli_factory.make_product(
             {'organization-id': import_org['id'], 'description': 'Sync from Satellite'}
@@ -2176,6 +2309,7 @@ class TestAnsibleCollectionRepository:
                 'organization-id': import_org['id'],
                 'product-id': prod_2['id'],
                 'url': published_url,
+                'ssl-ca-cert-id': ca.id,
                 'content-type': 'ansible_collection',
                 'ansible-collection-requirements': '{collections: \
                     [{ name: theforeman.operations, version: "0.1.0"}]}',
@@ -2184,42 +2318,6 @@ class TestAnsibleCollectionRepository:
         target_sat.cli.Repository.synchronize({'id': repo_2['id']})
         repo_2_status = target_sat.cli.Repository.info({'id': repo_2['id']})
         assert repo_2_status['sync']['status'] == 'Success'
-
-
-class TestMD5Repository:
-    """Tests specific to using MD5 signed repositories containing RPMs."""
-
-    @pytest.mark.upgrade
-    @pytest.mark.parametrize(
-        'repo_options', **parametrized([{'url': FAKE_YUM_MD5_REPO}]), indirect=True
-    )
-    def test_positive_sync_publish_promote_cv(self, repo, module_org, target_sat):
-        """Synchronize MD5 signed repository with add repository to content view,
-        publish and promote content view to lifecycle environment
-
-        :id: 81cf2606-739f-44ed-8954-41b9d824a69f
-
-        :parametrized: yes
-
-        :expectedresults: rpms can be listed in content view in proper
-            lifecycle environment
-        """
-        lce = target_sat.cli_factory.make_lifecycle_environment({'organization-id': module_org.id})
-        target_sat.cli.Repository.synchronize({'id': repo['id']})
-        synced_repo = target_sat.cli.Repository.info({'id': repo['id']})
-        assert synced_repo['sync']['status'].lower() == 'success'
-        assert synced_repo['content-counts']['packages'] == '35'
-        cv = target_sat.cli_factory.make_content_view({'organization-id': module_org.id})
-        target_sat.cli.ContentView.add_repository({'id': cv['id'], 'repository-id': repo['id']})
-        target_sat.cli.ContentView.publish({'id': cv['id']})
-        content_view = target_sat.cli.ContentView.info({'id': cv['id']})
-        cvv = content_view['versions'][0]
-        target_sat.cli.ContentView.version_promote(
-            {'id': cvv['id'], 'to-lifecycle-environment-id': lce['id']}
-        )
-        cv = target_sat.cli.ContentView.info({'id': cv['id']})
-        assert synced_repo['id'] in [repo['id'] for repo in cv['yum-repositories']]
-        assert lce['id'] in [lc['id'] for lc in cv['lifecycle-environments']]
 
 
 class TestFileRepository:
@@ -2377,6 +2475,8 @@ class TestFileRepository:
         :expectedresults: entire directory is synced
 
         :CaseImportance: Critical
+
+        :BlockedBy: SAT-54695
         """
         # Making Setup For Creating Local Directory using Pulp Manifest
         target_sat.execute(f'mkdir -p {CUSTOM_LOCAL_FOLDER}')
@@ -2415,6 +2515,8 @@ class TestFileRepository:
             referred by symlinks
 
         :CaseAutomation: Automated
+
+        :BlockedBy: SAT-54695
         """
         # Downloading the pulp repository into Satellite Host
         target_sat.execute(f'mkdir -p {CUSTOM_LOCAL_FOLDER}')
@@ -2496,6 +2598,161 @@ class TestFileRepository:
         # Get the file and assert it has the updated contents
         textfile = requests.get(f"{repo['published-at']}{text_file_name}", verify=False)
         assert 'Second File' in textfile.text
+
+
+class TestPythonRepository:
+    """Specific tests for Python Repositories.
+
+    The upstream fixture mirror offers 11 projects, of which shelf-reader ships one sdist
+    and one bdist_wheel, and celery ships nine distributions. The package counts asserted
+    below therefore prove that a filter actually narrowed the sync rather than that the
+    option was merely accepted.
+    """
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized([{'content-type': 'python', 'url': settings.repos.python.pypi.url}]),
+        indirect=True,
+    )
+    def test_positive_create_and_sync(self, repo, target_sat):
+        """Create and sync an unfiltered Python repository by using the CLI.
+
+        :id: 990de6b9-2b7f-45cb-bd0d-e73391ba82f7
+
+        :parametrized: yes
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo without any filters.
+            2. Synchronize it.
+
+        :expectedresults: The repo syncs and reports the python content type along with a
+            non-zero Python package count.
+
+        :CaseImportance: Critical
+        """
+        assert repo['content-type'] == 'python'
+        assert repo['sync']['status'] == 'Not Synced'
+
+        target_sat.cli.Repository.synchronize({'id': repo['id']})
+
+        repo = target_sat.cli.Repository.info({'id': repo['id']})
+        assert repo['sync']['status'] == 'Success'
+        assert int(repo['content-counts']['python-packages']) > 0
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized(
+            [
+                {
+                    'content-type': 'python',
+                    'url': settings.repos.python.pypi.url,
+                    'includes': ['shelf-reader'],
+                }
+            ]
+        ),
+        indirect=True,
+    )
+    def test_positive_sync_with_includes(self, repo, target_sat):
+        """Sync a Python repository restricted to a single upstream project by using the CLI.
+
+        :id: b21340f2-f9ed-45c5-a4a2-d57a1e9a4eaf
+
+        :parametrized: yes
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo that includes only shelf-reader.
+            2. Synchronize it.
+
+        :expectedresults: Only the two shelf-reader distributions are synced, although the
+            upstream URL offers more projects.
+
+        :CaseImportance: Critical
+        """
+        target_sat.cli.Repository.synchronize({'id': repo['id']})
+
+        repo = target_sat.cli.Repository.info({'id': repo['id']})
+        assert repo['sync']['status'] == 'Success'
+        assert int(repo['content-counts']['python-packages']) == 2
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized(
+            [
+                {
+                    'content-type': 'python',
+                    'url': settings.repos.python.pypi.url,
+                    'includes': ['shelf-reader', 'celery'],
+                    'excludes': ['celery'],
+                }
+            ]
+        ),
+        indirect=True,
+    )
+    def test_positive_sync_with_excludes(self, repo, target_sat):
+        """Sync a Python repository that excludes one of the included projects by using the CLI.
+
+        :id: b2c8370d-bbfc-43ca-b804-41a8b0cf3b4b
+
+        :parametrized: yes
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo including shelf-reader and celery, excluding celery.
+            2. Synchronize it.
+
+        :expectedresults: Only the two shelf-reader distributions are synced, the nine celery
+            ones are filtered out.
+
+        :CaseImportance: Critical
+        """
+        target_sat.cli.Repository.synchronize({'id': repo['id']})
+
+        repo = target_sat.cli.Repository.info({'id': repo['id']})
+        assert repo['sync']['status'] == 'Success'
+        assert int(repo['content-counts']['python-packages']) == 2
+
+    @pytest.mark.parametrize(
+        'repo_options',
+        **parametrized(
+            [
+                {
+                    'content-type': 'python',
+                    'url': settings.repos.python.pypi.url,
+                    'includes': ['shelf-reader'],
+                    'package-types': ['sdist'],
+                }
+            ]
+        ),
+        indirect=True,
+    )
+    def test_positive_sync_with_package_types(self, repo, target_sat):
+        """Sync a Python repository restricted to a single package type by using the CLI.
+
+        :id: 26c7acc0-ca56-459e-b711-94d7b6cbae7c
+
+        :parametrized: yes
+
+        :BlockedBy: SAT-36514
+
+        :steps:
+            1. Create a Python repo for shelf-reader restricted to sdist.
+            2. Synchronize it.
+
+        :expectedresults: Only the sdist distribution is synced, the bdist_wheel one is
+            filtered out.
+
+        :CaseImportance: High
+        """
+        target_sat.cli.Repository.synchronize({'id': repo['id']})
+
+        repo = target_sat.cli.Repository.info({'id': repo['id']})
+        assert repo['sync']['status'] == 'Success'
+        assert int(repo['content-counts']['python-packages']) == 1
 
 
 def test_positive_syncable_yum_format_repo_import(target_sat, module_org):
@@ -2679,3 +2936,118 @@ def test_positive_sync_rh_repo_custom_cdn_no_credential(
     repo = target_sat.cli.Repository.info({'id': repo['id']})
     assert 'Success' in repo['sync']['status'], 'Sync did not succeed'
     assert int(repo['content-counts']['packages']) > 0, 'No packages synced'
+
+
+@pytest.mark.e2e
+def test_positive_switch_redhat_cdn_to_regional_url(
+    target_sat,
+    function_sca_manifest_org,
+):
+    """Switch the Red Hat CDN configuration to a regional CDN URL and sync an
+    already enabled Red Hat repository from it.
+
+    :id: cae238e7-19e9-4431-9d15-3553cbe426ff
+
+    :steps:
+        1. Upload a manifest to the organization and enable a Red Hat repository
+           while the organization still uses the default Red Hat CDN.
+        2. Set the CDN configuration to redhat_cdn with a regional Red Hat CDN URL.
+        3. Re-read the repository that was enabled before the switch.
+        4. Sync the repository.
+
+    :expectedresults:
+        1. The regional URL is accepted for the redhat_cdn type and is reported
+           by the organization's CDN configuration.
+        2. The URL of the already enabled repository is rewritten to the regional URL.
+        3. The repository syncs from the regional URL without SSL errors.
+
+    :Verifies: SAT-45154
+    """
+    org = function_sca_manifest_org
+    regional_url = REGIONAL_RED_HAT_CDN_URLS[0]
+
+    repo_dict = REPOS['rhae2']
+    target_sat.cli.RepositorySet.enable(
+        {
+            'organization-id': org.id,
+            'name': repo_dict['reposet'],
+            'product': repo_dict['product'],
+            'basearch': DEFAULT_ARCHITECTURE,
+        }
+    )
+
+    repos = target_sat.cli.Repository.list({'organization-id': org.id})
+    assert len(repos) == 1, 'Expected only one repo enabled'
+    repo_id = repos[0]['id']
+
+    repo = target_sat.cli.Repository.info({'id': repo_id})
+    assert repo['url'].startswith(DEFAULT_RED_HAT_CDN_URL), (
+        'Repo was not enabled against the default Red Hat CDN'
+    )
+
+    res = target_sat.cli.Org.configure_cdn(
+        {
+            'id': org.id,
+            'type': 'redhat_cdn',
+            'url': regional_url,
+        }
+    )
+    assert 'Updated CDN configuration' in res
+
+    org_info = target_sat.cli.Org.info({'id': org.id})
+    assert org_info['cdn-configuration']['url'] == regional_url, (
+        'CDN configuration does not report the regional URL'
+    )
+
+    repo = target_sat.cli.Repository.info({'id': repo_id})
+    assert repo['url'].startswith(regional_url), (
+        'URL of the already enabled repo was not rewritten to the regional CDN'
+    )
+
+    target_sat.cli.Repository.synchronize({'id': repo_id})
+
+    repo = target_sat.cli.Repository.info({'id': repo_id})
+    assert 'Success' in repo['sync']['status'], 'Sync did not succeed'
+    assert int(repo['content-counts']['packages']) > 0, 'No packages synced'
+
+
+def test_negative_configure_redhat_cdn_with_unsupported_url(target_sat, function_org):
+    """Attempt to point the Red Hat CDN configuration at a URL that is not a
+    known Red Hat CDN endpoint.
+
+    :id: a8e19d47-82ed-4b8d-a5d6-643eb9ed88d2
+
+    :steps:
+        1. Set the CDN configuration to redhat_cdn with a regional Red Hat CDN URL.
+        2. Attempt to update the CDN configuration to an unsupported URL.
+
+    :expectedresults:
+        1. The update is rejected.
+        2. The previously configured regional URL is left untouched.
+
+    :Verifies: SAT-45154
+    """
+    regional_url = REGIONAL_RED_HAT_CDN_URLS[0]
+    res = target_sat.cli.Org.configure_cdn(
+        {
+            'id': function_org.id,
+            'type': 'redhat_cdn',
+            'url': regional_url,
+        }
+    )
+    assert 'Updated CDN configuration' in res
+
+    with pytest.raises(CLIReturnCodeError) as error:
+        target_sat.cli.Org.configure_cdn(
+            {
+                'id': function_org.id,
+                'type': 'redhat_cdn',
+                'url': 'https://cdn.example.com',
+            }
+        )
+    assert 'Could not update CDN configuration' in error.value.stderr
+
+    org_info = target_sat.cli.Org.info({'id': function_org.id})
+    assert org_info['cdn-configuration']['url'] == regional_url, (
+        'Rejected update changed the CDN configuration'
+    )

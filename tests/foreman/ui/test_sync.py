@@ -6,7 +6,7 @@
 
 :CaseComponent: Repositories
 
-:team: Artemis
+:team: Phoenix
 
 :CaseImportance: High
 
@@ -35,6 +35,31 @@ def module_org(module_target_sat):
 @pytest.fixture(scope='module')
 def module_custom_product(module_org, module_target_sat):
     return module_target_sat.api.Product(organization=module_org).create()
+
+
+def test_positive_sync_status_product_name_without_organization(
+    module_org, module_custom_product, module_target_sat
+):
+    """Display the product name without an organization suffix on Sync Status.
+
+    :id: f0ecdca9-2ea6-4429-b247-7afd4d6d2246
+
+    :steps:
+        1. Create a custom product with a repository.
+        2. Select the product's organization and navigate to Content > Sync Status.
+        3. Read the full Name cell for the product row.
+
+    :expectedresults: The Name cell contains only the product name, without an
+        appended organization name.
+    """
+    module_target_sat.api.Repository(product=module_custom_product).create()
+
+    with module_target_sat.ui_session() as session:
+        session.organization.select(org_name=module_org.name)
+        assert (
+            session.sync_status.read_product_name(module_custom_product.name)
+            == module_custom_product.name
+        )
 
 
 @pytest.mark.run_in_one_thread
@@ -123,6 +148,66 @@ def test_positive_sync_rh_ostree_repo(session, target_sat, module_sca_manifest_o
         assert results[0] == SYNC_COMPLETE
 
 
+def test_positive_display_orphaned_product_sync_status(function_sca_manifest_org, target_sat):
+    """Verify orphaned product status is displayed on Sync Status page after
+    subscription is removed from manifest.
+
+    :id: 9a233538-e9ec-4543-a07e-314b915f2378
+
+    :steps:
+        1. Create organization with SCA manifest containing Red Hat subscriptions
+        2. Enable a Red Hat repository
+        3. Sync the repository to completion
+        4. Navigate to Content > Sync Status and read product name
+        5. Delete the subscription/manifest
+        6. Refresh and read Sync Status page
+        7. Verify product shows "Orphaned" status
+
+    :expectedresults:
+        1. Before manifest deletion: product name displayed without "Orphaned"
+        2. After manifest deletion: product name displayed with "Orphaned" label/text
+
+    :Verifies: SAT-52489
+    """
+    org = function_sca_manifest_org
+
+    # Enable and sync a Red Hat repository
+    target_sat.api_factory.enable_rhrepo_and_fetchid(
+        basearch=DEFAULT_ARCHITECTURE,
+        org_id=org.id,
+        reposet=REPOS['rhsclient9']['reposet'],
+        product=REPOS['rhsclient9']['product'],
+        repo=REPOS['rhsclient9']['name'],
+        releasever=REPOS['rhsclient9']['releasever'],
+    )
+    product_name = REPOS['rhsclient9']['product']
+    repository_name = REPOS['rhsclient9']['name']
+
+    with target_sat.ui_session() as session:
+        session.organization.select(org.name)
+
+        # Sync the repository
+        sync_result = session.sync_status.synchronize([(product_name, repository_name)])
+        assert sync_result
+        assert all([result == SYNC_COMPLETE for result in sync_result])
+
+        # Read product name from Sync Status page - should NOT show Orphaned
+        product_display = session.sync_status.read_product_name(product_name)
+        assert product_display == product_name
+        assert 'Orphaned' not in product_display
+
+        # Delete the manifest
+        target_sat.api.Subscription(organization=org).delete_manifest(
+            data={'organization_id': org.id}
+        )
+
+        session.browser.refresh()
+
+        # Read product name again - should now show Orphaned
+        product_display_after = session.sync_status.read_product_name(product_name)
+        assert 'Orphaned' in product_display_after
+
+
 @pytest.mark.upgrade
 def test_positive_sync_docker_via_sync_status(session, module_org, module_target_sat):
     """Create custom docker repo and sync it via the sync status page.
@@ -140,10 +225,12 @@ def test_positive_sync_docker_via_sync_status(session, module_org, module_target
             {
                 'name': repo_name,
                 'repo_type': REPO_TYPE['docker'],
-                'repo_content.upstream_url': settings.container.rh.registry_hub,
-                'repo_content.upstream_repo_name': settings.container.docker.repo_upstream_name,
-                'repo_content.upstream_username': settings.subscription.rhn_username,
-                'repo_content.upstream_password': settings.subscription.rhn_password,
+                'repo_content.upstream_url': settings.container_repo.registries.redhat.url,
+                'repo_content.upstream_repo_name': settings.container_repo.registries.redhat.repos_to_sync[
+                    0
+                ],
+                'repo_content.upstream_username': settings.container_repo.registries.redhat.username,
+                'repo_content.upstream_password': settings.container_repo.registries.redhat.password,
             },
         )
         assert session.repository.search(product.name, repo_name)[0]['Name'] == repo_name

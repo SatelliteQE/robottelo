@@ -23,6 +23,8 @@ from robottelo.config import settings
 from robottelo.constants import DEFAULT_LOC, DEFAULT_ORG
 from robottelo.enums import NetworkType
 from robottelo.utils.io import (
+    INSIGHTS_REPORTS_DOWNLOAD_DIR,
+    generated_reports_dir,
     get_local_file_data,
     get_remote_report_checksum,
     get_report_data,
@@ -74,14 +76,20 @@ def common_assertion(
         # Only check upload-related assertions when connection is enabled
         upload_success_msg = 'Completed'
         assert upload_success_msg in inventory_data['task_status']
+        # Create download directory on Satellite if it doesn't exist
+        satellite.execute(f'mkdir -p {INSIGHTS_REPORTS_DOWNLOAD_DIR}')
+        satellite.cli.Insights.inventory_download_report(
+            {'organization-id': org.id, 'path': INSIGHTS_REPORTS_DOWNLOAD_DIR}
+        )
+
+        remote_report_path = f'{INSIGHTS_REPORTS_DOWNLOAD_DIR}/report_for_{org.id}.tar.xz'
         # Verify uploaded report checksum matches
-        assert local_file_data['checksum'] == get_remote_report_checksum(satellite, org.id)
+        assert local_file_data['checksum'] == get_remote_report_checksum(
+            satellite, remote_report_path
+        )
     else:
         # When connection disabled, just verify report was generated
-        assert (
-            f'/var/lib/foreman/red_hat_inventory/generated_reports/report_for_{org.id}.tar.xz'
-            in inventory_data['report_saved_to']
-        )
+        assert 'Report generated' in inventory_data['report_status']
 
     assert local_file_data['size'] > 0
     assert local_file_data['extractable']
@@ -173,9 +181,7 @@ def test_rhcloud_inventory_e2e(
             report_path = session.cloudinventory.download_report_only(org.name)
         else:
             # When disabled, get from filesystem
-            remote_report_path = (
-                f'/var/lib/foreman/red_hat_inventory/generated_reports/report_for_{org.id}.tar.xz'
-            )
+            remote_report_path = f'{generated_reports_dir}/report_for_{org.id}.tar.xz'
 
             # Verify file exists on Satellite
             result = module_target_sat.execute(f'test -f {remote_report_path}')
@@ -390,6 +396,7 @@ def test_failed_inventory_upload():
 
 @pytest.mark.run_in_one_thread
 def test_rhcloud_global_parameters(
+    request,
     inventory_settings,
     rhcloud_manifest_org,
     rhcloud_registered_hosts,
@@ -424,6 +431,12 @@ def test_rhcloud_global_parameters(
         module_target_sat.api.CommonParameter()
         .search(query={'search': 'name=host_registration_insights_inventory'})[0]
         .read()
+    )
+    original_cp_value = insights_cp.value
+    request.addfinalizer(
+        lambda: module_target_sat.api.CommonParameter(
+            id=insights_cp.id, value=original_cp_value
+        ).update(['value'])
     )
     module_target_sat.api.CommonParameter(id=insights_cp.id, value='false').update(['value'])
     with module_target_sat.ui_session() as session:

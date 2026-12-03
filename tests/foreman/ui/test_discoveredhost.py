@@ -82,11 +82,11 @@ def test_positive_provision_pxe_host(
     provisioning_host.power_control(ensure=False)
     mac = provisioning_host.provisioning_nic_mac_addr
     wait_for(
-        lambda: sat.api.DiscoveredHost().search(query={'mac': mac}) != [],
+        lambda: sat.api.DiscoveredHost().search(query={'search': f'mac = {mac}'}) != [],
         timeout=1500,
         delay=20,
     )
-    discovered_host = sat.api.DiscoveredHost().search(query={'mac': mac})[0]
+    discovered_host = sat.api.DiscoveredHost().search(query={'search': f'mac = {mac}'})[0]
 
     discovered_host_name = discovered_host.name
     domain_name = provisioning_hostgroup.domain.read().name
@@ -113,12 +113,10 @@ def test_positive_provision_pxe_host(
                 module_org.name,
                 module_location.name,
             )
-            # Wait for provisioning to complete and report status back to Satellite
-            pending_status = 'N/A' if is_open('SAT-22452') else 'Pending installation'
             wait_for(
                 lambda: (
                     session.host_new.get_host_statuses(host_name)['Build']['Status']
-                    != pending_status
+                    != 'Pending installation'
                 ),
                 timeout=1800,
                 delay=30,
@@ -174,11 +172,11 @@ def test_positive_custom_provision_pxe_host(
     provisioning_host.power_control(ensure=False)
     mac = provisioning_host.provisioning_nic_mac_addr
     wait_for(
-        lambda: sat.api.DiscoveredHost().search(query={'mac': mac}) != [],
+        lambda: sat.api.DiscoveredHost().search(query={'search': f'mac = {mac}'}) != [],
         timeout=1500,
         delay=20,
     )
-    discovered_host = sat.api.DiscoveredHost().search(query={'mac': mac})[0]
+    discovered_host = sat.api.DiscoveredHost().search(query={'search': f'mac = {mac}'})[0]
     if is_open('SAT-33477') and (
         sat.cli.DiscoveredHost.list(
             {
@@ -239,11 +237,10 @@ def test_positive_custom_provision_pxe_host(
             module_location.name,
             quick=False,
         )
-        # Wait for provisioning to complete and report status back to Satellite
-        pending_status = 'N/A' if is_open('SAT-22452') else 'Pending installation'
         wait_for(
             lambda: (
-                session.host_new.get_host_statuses(host_name)['Build']['Status'] != pending_status
+                session.host_new.get_host_statuses(host_name)['Build']['Status']
+                != 'Pending installation'
             ),
             timeout=1800,
             delay=30,
@@ -346,11 +343,11 @@ def test_positive_auto_provision_host_with_rule(
     pxeless_discovery_host.power_control(ensure=False)
     mac = pxeless_discovery_host.provisioning_nic_mac_addr
     wait_for(
-        lambda: sat.api.DiscoveredHost().search(query={'mac': mac}) != [],
+        lambda: sat.api.DiscoveredHost().search(query={'search': f'mac = {mac}'}) != [],
         timeout=1500,
         delay=20,
     )
-    discovered_host = sat.api.DiscoveredHost().search(query={'mac': mac})[0]
+    discovered_host = sat.api.DiscoveredHost().search(query={'search': f'mac = {mac}'})[0]
     if is_open('SAT-33477') and (
         sat.cli.DiscoveredHost.list(
             {
