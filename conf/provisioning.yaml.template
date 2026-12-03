@@ -10,3 +10,14 @@ PROVISIONING:
     USERNAME:
     SSH_KEY_FILE_PATH:
     PRIVATE_KEY:
+    SSH_CONFIG: |
+      @format Host rocket-bastion-jump-host
+          HostName {this.provisioning.ssh_jump_host.hostname}
+          User {this.provisioning.ssh_jump_host.username}
+          IdentityFile {this.provisioning.ssh_jump_host.ssh_key_file_path}
+          IdentitiesOnly yes
+          ProxyJump none
+          StrictHostKeyChecking accept-new
+
+      Host *
+          ProxyJump rocket-bastion-jump-host
