@@ -34,6 +34,7 @@ from robottelo.utils.virtwho import (
     update_configure_option,
 )
 
+
 @pytest.mark.usefixtures('delete_host')
 class TestVirtwhoConfigforEsx:
     @pytest.mark.upgrade

@@ -20,6 +20,7 @@ from robottelo.utils.virtwho import (
     hypervisor_guest_mapping_newcontent_ui,
 )
 
+
 class TestVirtwhoConfigforHyperv:
     def test_positive_deploy_configure_by_script(
         self,
