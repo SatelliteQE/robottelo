@@ -60,7 +60,6 @@ class TestVirtwhoConfigforLibvirt:
     @pytest.mark.rhel_ver_match([settings.content_host.default_rhel_version])
     def test_positive_deploy_configure_by_job(
         self,
-        module_sca_manifest_org,
         org_session,
         deploy_via_job_ui,
         default_location,
@@ -84,7 +83,6 @@ class TestVirtwhoConfigforLibvirt:
         :CaseImportance: High
         """
         hypervisor_name, guest_name = deploy_via_job_ui
-        org_session.organization.select(org_name=module_sca_manifest_org.name)
         hypervisor_guest_mapping_newcontent_ui(
             org_session, default_location, hypervisor_name, guest_name
         )

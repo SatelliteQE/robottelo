@@ -488,22 +488,17 @@ def deploy_configure_by_job_api(
     activation_key = _setup_virtwho_guest(hypervisor_type, org, activation_key, target_sat)
     _register_content_host_with_virtwho(content_host, target_sat, org, activation_key, location)
 
-    template_id = (
-        target_sat.api.JobTemplate().search(query={'search': 'name="Deploy virt-who Config"'})[0].id
-    )
-    username, password = Base._get_username_password()
+    # Create virt-who config via API
+    virt_who_config = target_sat.api.VirtWhoConfig(**form_data).create()
 
+    # Get the Ansible job template
+    template_id = (
+        target_sat.api.JobTemplate().search(query={'search': 'name="Deploy virt-who Config - Ansible Default"'})[0].id
+    )
+
+    # Ansible template only needs the config ID
     inputs = {
-        'virt_who_hypervisor_type': hypervisor_type,
-        'virt_who_organization_label': org,
-        'virt_who_service_user': username,
-        'virt_who_service_user_password': password,
-        'virt_who_hypervisor_id': form_data.get('hypervisor_id', 'hostname'),
-        'virt_who_debug': 'true' if form_data.get('debug', debug) else 'false',
-        'virt_who_filtering_mode': form_data.get('filtering_mode', 'none'),
-        'virt_who_hypervisor_server': form_data.get('hypervisor_server', ''),
-        'virt_who_hypervisor_username': form_data.get('hypervisor_username', ''),
-        'virt_who_hypervisor_password': form_data.get('hypervisor_password', ''),
+        'virt_who_config_id': str(virt_who_config.id),
     }
 
     job = target_sat.api.JobInvocation().run(
@@ -538,7 +533,7 @@ def deploy_configure_by_job_ui(
     activation_key=None,
     target_sat=None,
     content_host=None,
-    location=None,
+    location=None
 ):
     """Deploy and run virt-who service via the 'Deploy virt-who Config' job template (UI).
 
@@ -555,34 +550,18 @@ def deploy_configure_by_job_ui(
     activation_key = _setup_virtwho_guest(hypervisor_type, org, activation_key, target_sat)
     _register_content_host_with_virtwho(content_host, target_sat, org, activation_key, location)
 
-    username, password = Base._get_username_password()
+    # Get config ID for the job description
+    config_id = get_configure_id(form_data['name'], target_sat)
 
-    job_values = {
-        'category_and_template.job_category': 'Virt-who',
-        'category_and_template.job_template_text_input': 'Deploy virt-who Config',
-        'target_hosts_and_inputs.virt_who_hypervisor_type': hypervisor_type,
-        'target_hosts_and_inputs.virt_who_organization_label': org,
-        'target_hosts_and_inputs.virt_who_service_user': username,
-        'target_hosts_and_inputs.virt_who_service_user_password': password,
-        'target_hosts_and_inputs.virt_who_hypervisor_id': form_data.get(
-            'hypervisor_id', 'hostname'
-        ),
-        'target_hosts_and_inputs.virt_who_debug': str(form_data.get('debug', debug)).lower(),
-        'target_hosts_and_inputs.virt_who_filtering_mode': form_data.get('filtering_mode', 'none'),
-        'target_hosts_and_inputs.virt_who_hypervisor_server': form_data.get(
-            'hypervisor_content.server', ''
-        ),
-        'target_hosts_and_inputs.virt_who_hypervisor_username': form_data.get(
-            'hypervisor_content.username', ''
-        ),
-        'target_hosts_and_inputs.virt_who_hypervisor_password': form_data.get(
-            'hypervisor_content.password', ''
-        ),
-    }
-
-    session.location.select(location.name)
-    session.host_new.schedule_job(content_host.hostname, job_values)
-    job_description = 'Deploy virt-who configuration virt-who-config'
+    session.virtwho_configure.deploy(form_data['name'])
+    session.jobinvocation.run(
+        {
+            'category_and_template.job_category': 'Virt-who',
+            'category_and_template.job_template_text_input': 'Deploy virt-who Config - Ansible Default',
+            'target_hosts_and_inputs.targets': content_host.hostname,
+        }
+    )
+    job_description = f'Deploy virt-who configuration {config_id}'
     session.jobinvocation.wait_job_invocation_state(
         entity_name=job_description,
         host_name=content_host.hostname,

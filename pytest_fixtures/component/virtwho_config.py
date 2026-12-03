@@ -14,9 +14,9 @@ LOGGEDOUT = 'Logged out.'
 
 
 @pytest.fixture
-def org_module(request, default_org, module_sca_manifest_org):
+def org_module(request, default_org, module_sca_manifest_org_with_proxy):
     if 'sca' in request.module.__name__.split('.')[-1]:
-        org_module = module_sca_manifest_org
+        org_module = module_sca_manifest_org_with_proxy
     else:
         org_module = default_org
     return org_module
@@ -25,6 +25,15 @@ def org_module(request, default_org, module_sca_manifest_org):
 @pytest.fixture
 def org_session(request, session, session_sca):
     return session_sca if 'sca' in request.module.__name__.split('.')[-1] else session
+
+
+@pytest.fixture(scope='module')
+def module_sca_manifest_org_with_proxy(module_target_sat, module_sca_manifest_org):
+    """Module-scoped SCA organization with smart proxy assigned for REX."""
+    proxy = module_target_sat.nailgun_smart_proxy.read()
+    proxy.organization = [*proxy.organization, module_sca_manifest_org]
+    proxy.update(['organization'])
+    return module_sca_manifest_org
 
 
 @pytest.fixture
@@ -213,11 +222,17 @@ def virtwho_config_api(
 
 @pytest.fixture
 def virtwho_config_ui(
-    form_data_ui, target_sat, org_session, register_sat_and_enable_aps_repo, setup_libvirt_ssh_auth
+    form_data_ui,
+    target_sat,
+    org_session,
+    register_sat_and_enable_aps_repo,
+    setup_libvirt_ssh_auth,
+    default_location,
 ):
     name = gen_string('alpha')
     form_data_ui['name'] = name
     with org_session:
+        org_session.location.select(default_location.name)
         org_session.virtwho_configure.create(form_data_ui)
         yield virtwho_config_ui
         org_session.virtwho_configure.delete(name)
@@ -273,6 +288,7 @@ def deploy_via_job_ui(
     setup_libvirt_ssh_auth,
     target_sat,
     rhel_contenthost,
+    virtwho_config_ui,
     default_location,
 ):
     hypervisor_name, guest_name = deploy_configure_by_job_ui(
