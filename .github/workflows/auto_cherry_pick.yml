@@ -42,12 +42,6 @@ jobs:
         label: ${{ github.event.pull_request.labels.*.name }}
 
     steps:
-      # Needed to avoid out-of-memory error
-      - name: Set Swap Space
-        uses: pierotofy/set-swap-space@master
-        with:
-          swap-size-gb: 10
-
       ## Robottelo Repo Checkout
       - uses: actions/checkout@v7.0.1
         if: ${{ startsWith(matrix.label, '6.') && matrix.label != github.base_ref }}
@@ -64,7 +58,7 @@ jobs:
       - name: Cherrypicking to zStream branch
         id: cherrypick
         if: ${{ startsWith(matrix.label, '6.') && matrix.label != github.base_ref }}
-        uses: jyejare/github-cherry-pick-action@main
+        uses: jyejare/github-cherry-pick-action@1192a1ba5c74c583f16f8e4d9e054fdebd5ab435 # main
         with:
           token: ${{ secrets.CHERRYPICK_PAT }}
           branch: ${{ matrix.label }}
@@ -101,8 +95,9 @@ jobs:
       - name: Check if cherrypick pr is created
         id: search_pr
         if: always()
+        env:
+          PR_TITLE: "[${{ matrix.label }}] ${{ github.event.pull_request.title }}"
         run: |
-          PR_TITLE="[${{ matrix.label }}] ${{ env.title }}"
           API_URL="https://api.github.com/repos/${{ github.repository }}/pulls?state=open"
           PR_SEARCH_RESULT=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" "$API_URL" | jq --arg title "$PR_TITLE" '.[] | select(.title == $title)')
           if [ -n "$PR_SEARCH_RESULT" ]; then
@@ -117,7 +112,7 @@ jobs:
       - name: Create Github issue on cherrypick failure
         id: create-issue
         if: ${{ always() && steps.search_pr.outputs.pr_found == 'false' && steps.cherrypick.outcome != 'success' && startsWith(matrix.label, '6.') && matrix.label != github.base_ref }}
-        uses: dacbd/create-issue-action@main
+        uses: dacbd/create-issue-action@fec641442c0897e734fad173cfe83ae21a2284a3 # main
         with:
           token: ${{ secrets.CHERRYPICK_PAT }}
           title: "[Failed-AutoCherryPick] - ${{ env.title }}"
