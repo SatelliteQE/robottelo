@@ -673,13 +673,18 @@ def test_positive_provision_end_to_end(
             lambda: (
                 session.host_new.get_host_statuses(host_fqdn)['Build']['Status']
                 != 'Pending installation'
-                and session.host_new.get_host_statuses(host_fqdn)['Execution']['Status'] != 'N/A'
             ),
             timeout=1800,
             delay=30,
             fail_func=session.browser.refresh,
             silent_failure=True,
             handle_exception=True,
+        )
+        wait_for(
+            lambda: target_sat.api.JobInvocation().search(
+                query={'search': f'host={host_fqdn},status=succeeded'}
+            ),
+            timeout=600,
         )
         values = session.host_new.get_host_statuses(host_fqdn)
         assert values['Build']['Status'] == 'Installed'
