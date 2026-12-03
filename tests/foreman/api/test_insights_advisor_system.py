@@ -31,9 +31,7 @@ from tests.foreman.ui.test_rhcloud_insights import (
     ids=['local'],
     indirect=True,
 )
-def test_insights_systems(
-    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
-):
+def test_insights_systems(rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm):
     """Check that a registered host with insights appears in the systems endpoint.
 
     :id: 8afdc95b-4891-4d0b-b71a-66146ddc31cf

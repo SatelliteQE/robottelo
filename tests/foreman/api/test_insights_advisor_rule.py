@@ -101,9 +101,7 @@ def test_insights_rule_reporting_rule(
     ids=['local'],
     indirect=True,
 )
-def test_insights_ack_hosts(
-    rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm
-):
+def test_insights_ack_hosts(rhcloud_manifest_org, module_target_sat_insights, rhel_insights_vm):
     """Check that hosts can be acked for a specific rule via the ack_hosts endpoint.
 
     :id: 7ce03f45-d8a0-40c5-98f9-4077b3451698
