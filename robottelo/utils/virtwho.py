@@ -11,7 +11,6 @@ import requests
 from wait_for import wait_for
 
 from robottelo import ssh
-from robottelo.cli.base import Base
 from robottelo.cli.host import Host
 from robottelo.config import settings
 from robottelo.constants import REPOS
@@ -493,7 +492,9 @@ def deploy_configure_by_job_api(
 
     # Get the Ansible job template
     template_id = (
-        target_sat.api.JobTemplate().search(query={'search': 'name="Deploy virt-who Config - Ansible Default"'})[0].id
+        target_sat.api.JobTemplate()
+        .search(query={'search': 'name="Deploy virt-who Config - Ansible Default"'})[0]
+        .id
     )
 
     # Ansible template only needs the config ID
@@ -533,7 +534,7 @@ def deploy_configure_by_job_ui(
     activation_key=None,
     target_sat=None,
     content_host=None,
-    location=None
+    location=None,
 ):
     """Deploy and run virt-who service via the 'Deploy virt-who Config' job template (UI).
 
