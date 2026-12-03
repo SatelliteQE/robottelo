@@ -2894,8 +2894,8 @@ class SSOHost(Host):
         super().__init__(**kwargs)
 
     def get_sso_client_id(self):
-        """getter method for fetching the client id and can be used other functions"""
-        client_name = f'{self.satellite.hostname}-foreman-openidc'
+        """Return the internal ID of the Satellite's OpenID Connect client."""
+        client_name = self.get_oidc_client_id()
         self.execute(
             f'{self.kcadm} config credentials '
             f'--server {self.uri}/auth '
@@ -2904,14 +2904,15 @@ class SSOHost(Host):
             f'--password {self.password}'
         )
 
-        result = self.execute(f'{self.kcadm} get clients --fields id,clientId')
-        result_json = json.loads(result.stdout)
-        client_id = None
-        for client in result_json:
-            if client_name in client['clientId']:
-                client_id = client['id']
-                break
-        return client_id
+        result = self.execute(
+            f'{self.kcadm} get clients -q {shlex.quote(f"clientId={client_name}")} '
+            '--fields id,clientId'
+        )
+        clients = json.loads(result.stdout)
+        for client in clients:
+            if client['clientId'] == client_name:
+                return client['id']
+        return None
 
     @lru_cache
     def get_sso_user_details(self, username):
