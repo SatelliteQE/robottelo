@@ -73,7 +73,7 @@ def rhsso_groups_teardown(default_sso_host):
     """Teardown the rhsso groups"""
     yield
     for group_name in ('sat_users', 'sat_admins'):
-        default_sso_host.delete_rhsso_group(group_name)
+        default_sso_host.delete_sso_group(group_name)
 
 
 @pytest.fixture

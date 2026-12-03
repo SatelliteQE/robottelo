@@ -312,12 +312,12 @@ def test_single_sign_on_using_rhsso(
     """
     with module_target_sat.ui_session(login=False) as session:
         session.rhsso_login.login(
-            {'username': settings.rhsso.rhsso_user, 'password': settings.rhsso.rhsso_password}
+            {'username': settings.rhbk.rhbk_user, 'password': settings.rhbk.rhbk_password}
         )
         with pytest.raises(NavigationTriesExceeded):
             session.user.search('')
         actual_user = session.task.read_all(widget_names="current_user")['current_user']
-        assert settings.rhsso.rhsso_user in actual_user
+        assert settings.rhbk.rhbk_user in actual_user
         # logout verification for SAT-40322
         setting_object = module_target_sat.api.Setting().search(
             query={'search': 'name=login_delegation_logout_url'}
@@ -356,15 +356,15 @@ def test_external_logout_rhsso(rhsso_setting_setup, enable_external_auth_rhsso, 
     """
     with module_target_sat.ui_session(login=False) as session:
         login_details = {
-            'username': settings.rhsso.rhsso_user,
-            'password': settings.rhsso.rhsso_password,
+            'username': settings.rhbk.rhbk_user,
+            'password': settings.rhbk.rhbk_password,
         }
         session.rhsso_login.login(login_details)
         view = session.rhsso_login.logout()
         assert view['login_again'] == 'Click to log in again'
         session.rhsso_login.login(login_details, external_login=True)
         actual_user = session.task.read_all(widget_names='current_user')['current_user']
-        assert settings.rhsso.rhsso_user in actual_user
+        assert settings.rhbk.rhbk_user in actual_user
 
 
 def test_session_expire_rhsso_idle_timeout(
@@ -391,7 +391,7 @@ def test_session_expire_rhsso_idle_timeout(
     """
     with module_target_sat.ui_session(login=False) as session:
         session.rhsso_login.login(
-            {'username': settings.rhsso.rhsso_user, 'password': settings.rhsso.rhsso_password}
+            {'username': settings.rhbk.rhbk_user, 'password': settings.rhbk.rhbk_password}
         )
         sleep(
             150
@@ -431,7 +431,7 @@ def test_external_new_user_login_and_check_count_rhsso(
     user_details = default_sso_host.create_new_sso_user(client_id)
     login_details = {
         'username': user_details['username'],
-        'password': settings.rhsso.rhsso_password,
+        'password': settings.rhbk.rhbk_password,
     }
     with module_target_sat.ui_session(login=False) as rhsso_session:
         rhsso_session.rhsso_login.login(login_details)
@@ -488,12 +488,12 @@ def test_login_failure_rhsso_user_if_internal_user_exist(
         default_organization=module_org,
         default_location=module_location,
         login=username,
-        password=settings.rhsso.rhsso_password,
+        password=settings.rhbk.rhbk_password,
     ).create()
     external_rhsso_user = default_sso_host.create_new_sso_user(username=username)
     login_details = {
         'username': external_rhsso_user['username'],
-        'password': settings.rhsso.rhsso_password,
+        'password': settings.rhbk.rhbk_password,
     }
     with module_target_sat.ui_session(login=False) as rhsso_session:
         rhsso_session.rhsso_login.login(login_details)
@@ -530,11 +530,11 @@ def test_user_permissions_rhsso_user_after_group_delete(
         group deletion.
     """
     default_sso_host.get_sso_client_id()
-    username = settings.rhsso.rhsso_user
+    username = settings.rhbk.rhbk_user
     location_name = gen_string('alpha')
     login_details = {
         'username': username,
-        'password': settings.rhsso.rhsso_password,
+        'password': settings.rhbk.rhbk_password,
     }
 
     group_name = gen_string('alpha')
@@ -600,11 +600,11 @@ def test_user_permissions_rhsso_user_multiple_group(
         multiple groups.
     """
     default_sso_host.get_sso_client_id()
-    username = settings.rhsso.rhsso_user
+    username = settings.rhbk.rhbk_user
     location_name = gen_string('alpha')
     login_details = {
         'username': username,
-        'password': settings.rhsso.rhsso_password,
+        'password': settings.rhbk.rhbk_password,
     }
     katello_role = module_target_sat.api.Role().create()
     module_target_sat.api.Filter(
@@ -668,7 +668,7 @@ def test_totp_user_login(
         'password': ad_data['ldap_user_passwd'],
     }
     with module_target_sat.ui_session(login=False) as rhsso_session:
-        totp = generate_otp(secret=settings.rhsso.totp_secret)
+        totp = generate_otp(secret=settings.rhbk.totp_secret)
         rhsso_session.rhsso_login.login(login_details, totp={'totp': totp})
         assert rhsso_session.bookmark.search("controller = hosts")
 
@@ -710,7 +710,7 @@ def test_permissions_external_ldap_mapped_rhsso_group(
         )
 
     with module_target_sat.ui_session(login=False) as rhsso_session:
-        totp = generate_otp(secret=settings.rhsso.totp_secret)
+        totp = generate_otp(secret=settings.rhbk.totp_secret)
         rhsso_session.rhsso_login.login(login_details, totp={'totp': totp})
         assert rhsso_session.user.search(ad_data['ldap_user_name']) is not None
 
