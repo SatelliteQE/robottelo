@@ -23,9 +23,12 @@ jobs:
 
       - name: Find the tests for the dependency requirement
         id: yaml
-        uses: mikefarah/yq@master
-        with:
-          cmd: yq eval '.["${{ steps.metadata.outputs.dependency-names }}"|split("[")[0]]' ./.github/dependency_tests.yaml
+        env:
+          DEP_NAMES: ${{ steps.metadata.outputs.dependency-names }}
+        run: |
+          key="${DEP_NAMES%%[*}"
+          result="$(DEP_KEY="$key" yq -r '.[strenv(DEP_KEY)]' .github/dependency_tests.yaml)"
+          echo "result=${result}" >> "$GITHUB_OUTPUT"
 
       - name: Add the PRT Comment
         if:  steps.yaml.outputs.result != 'null'
@@ -42,7 +45,7 @@ jobs:
       - name: Fetch and Verify the PRT status
         if: steps.yaml.outputs.result != 'null'
         id: outcome
-        uses: omkarkhatavkar/wait-for-status-checks@main
+        uses: omkarkhatavkar/wait-for-status-checks@66339b2e5eac3b2e7d7d3e82a9b208d209eefefc # main
         with:
           ref: ${{ github.head_ref }}
           context: 'Robottelo-Runner'
