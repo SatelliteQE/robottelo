@@ -2966,6 +2966,8 @@ class TestInterSatelliteSync:
 
         :BZ: 2112098
 
+        :BlockedBy: SAT-53332
+
         :customerscenario: true
         """
         meta_file = 'metadata.json'
