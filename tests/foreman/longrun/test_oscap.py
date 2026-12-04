@@ -10,7 +10,6 @@
 
 :CaseImportance: High
 
-:BlockedBy: SAT-40441
 """
 
 from fauxfactory import gen_string
@@ -26,8 +25,6 @@ from robottelo.constants import (
 )
 from robottelo.exceptions import ContentHostError, ProxyError
 from robottelo.logging import logger
-
-pytestmark = pytest.mark.foreman_installer
 
 ak_name = {
     'rhel10': f'ak_{gen_string("alpha")}_rhel10',
