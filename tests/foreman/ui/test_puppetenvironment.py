@@ -81,6 +81,7 @@ def test_positive_availability_for_host_and_hostgroup_in_multiple_orgs(
         )
         session.location.select(loc_name=module_puppet_loc.name)
         for org in orgs:
+            session.puppetenvironment.navigate_to(session.puppetenvironment, 'All')
             session.organization.select(org_name=org.name)
             assert session.puppetenvironment.search(env_name)[0]['Name'] == env_name
             host = session_puppet_enabled_sat.api.Host(location=module_puppet_loc, organization=org)
