@@ -12,7 +12,6 @@
 
 """
 
-from nailgun import client
 import pytest
 from wait_for import wait_for
 
@@ -51,46 +50,21 @@ def test_insights_rule_reporting_rule(
     create_insights_recommendation(rhel_insights_vm)
     insights_uuid = rhel_insights_vm.get_insights_id()
 
-    reports_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/system/{insights_uuid}/reports'
+    sat, org = module_target_sat_insights, rhcloud_manifest_org
+    system = sat.api.InsightsSystem(organization=org, id=insights_uuid)
+    rule = sat.api.InsightsRule(organization=org, id=OPENSSH_RECOMMENDATION_RULE_ID)
 
     def _check_reports():
-        response = client.get(
-            reports_path,
-            auth=module_target_sat_insights.nailgun_cfg.auth,
-            verify=False,
-            headers={'Accept': 'application/json'},
-            params={'organization_id': rhcloud_manifest_org.id},
-        )
-        return len(response.json()) > 0
+        reports = system.reports()
+        return len(reports) > 0
 
     wait_for(_check_reports, timeout=120, delay=10, handle_exception=True)
 
-    systems_detail_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/rule/{OPENSSH_RECOMMENDATION_RULE_ID}/systems_detail'
+    detail = rule.systems_detail()
+    assert detail['meta']['count'] == 1
+    assert detail['data'][0]['system_uuid'] == insights_uuid
 
-    response = client.get(
-        systems_detail_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["meta"]["count"] == 1
-    assert response.json()["data"][0]["system_uuid"] == insights_uuid
-
-    systems_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/rule/{OPENSSH_RECOMMENDATION_RULE_ID}/systems'
-
-    response = client.get(
-        systems_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
-
-    assert response.status_code == 200
-    assert insights_uuid in response.json()["host_ids"]
+    assert insights_uuid in rule.systems()['host_ids']
 
 
 @pytest.mark.no_containers
@@ -110,49 +84,29 @@ def test_insights_ack_hosts(rhcloud_manifest_org, module_target_sat_insights, rh
         1. Register a content host with insights
         2. Create an SSH config vulnerability on the host
         3. Run insights-client to upload data
-        4. Send POST request to /insights_cloud/api/insights/v1/rule/{RULE_ID}/ack_hosts/
-            with the host's insights UUID and justification
-        5. Send GET request to /insights_cloud/api/insights/v1/hostack/
+        4. Ack the rule for the host via InsightsRule.ack_hosts()
+        5. Verify the hostack appears in InsightsHostAck listing
 
-    :expectedresults: The ack_hosts POST returns 200 with count > 0 and empty host_ids.
+    :expectedresults: The ack_hosts POST returns count > 0 and empty host_ids.
     """
     create_insights_recommendation(rhel_insights_vm)
     insights_uuid = rhel_insights_vm.get_insights_id()
 
+    sat, org = module_target_sat_insights, rhcloud_manifest_org
     justification = 'first justification'
 
-    ack_hosts_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/rule/{OPENSSH_RECOMMENDATION_RULE_ID}/ack_hosts/'
+    rule = sat.api.InsightsRule(organization=org, id=OPENSSH_RECOMMENDATION_RULE_ID)
+    result = rule.ack_hosts(systems=[insights_uuid], justification=justification)
 
-    response = client.post(
-        ack_hosts_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-        data={
-            'systems': [insights_uuid],
-            'justification': justification,
-        },
-    )
+    assert result['count'] > 0
+    assert result['host_ids'] == []
 
-    assert response.status_code == 200
-    assert response.json()["count"] > 0
-    assert response.json()["host_ids"] == []
+    results = sat.api.InsightsHostAck(organization=org).search_json()
 
-    hostack_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/hostack/'
-    response = client.get(
-        hostack_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
-
-    assert response.status_code == 200
-    assert response.json()["meta"]["count"] == 1
-    assert response.json()["data"][0]["rule"] == OPENSSH_RECOMMENDATION_RULE_ID
-    assert response.json()["data"][0]["system_uuid"] == insights_uuid
-    assert response.json()["data"][0]["justification"] == justification
+    assert results['meta']['count'] == 1
+    assert results['data'][0]['rule'] == OPENSSH_RECOMMENDATION_RULE_ID
+    assert results['data'][0]['system_uuid'] == insights_uuid
+    assert results['data'][0]['justification'] == justification
 
 
 @pytest.mark.no_containers
@@ -187,70 +141,30 @@ def test_insights_rule_ack_hides_all_hosts(
         create_insights_recommendation(host)
         insights_uuids.append(host.get_insights_id())
 
-    systems_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/rule/{OPENSSH_RECOMMENDATION_RULE_ID}/systems'
+    sat, org = module_target_sat_insights, rhcloud_manifest_org
+    rule = sat.api.InsightsRule(organization=org, id=OPENSSH_RECOMMENDATION_RULE_ID)
 
-    def _check_both_hosts():
-        response = client.get(
-            systems_path,
-            auth=module_target_sat_insights.nailgun_cfg.auth,
-            verify=False,
-            headers={'Accept': 'application/json'},
-            params={'organization_id': rhcloud_manifest_org.id},
-        )
-        assert response.status_code == 200
-        assert "host_ids" in response.json()
-
-        host_ids = response.json()["host_ids"]
-        return insights_uuids[0] in host_ids and insights_uuids[1] in host_ids
-
-    wait_for(_check_both_hosts, timeout=120, delay=10, handle_exception=True)
-
-    ack_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/ack/'
-    response = client.post(
-        ack_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-        data={
-            'rule_id': OPENSSH_RECOMMENDATION_RULE_ID,
-            'justification': 'rule ack hides all hosts',
-        },
+    wait_for(
+        lambda: all(uid in rule.systems()['host_ids'] for uid in insights_uuids),
+        timeout=120,
+        delay=10,
+        handle_exception=True,
     )
 
+    ack = sat.api.InsightsAck(
+        organization=org,
+        rule_id=OPENSSH_RECOMMENDATION_RULE_ID,
+        justification='rule ack hides all hosts',
+    )
+    response = ack.create_raw()
     assert response.status_code == 200
 
-    response = client.get(
-        systems_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
+    host_ids = rule.systems()['host_ids']
+    assert insights_uuids[0] not in host_ids
+    assert insights_uuids[1] not in host_ids
 
-    assert response.status_code == 200
-    assert insights_uuids[0] not in response.json()["host_ids"]
-    assert insights_uuids[1] not in response.json()["host_ids"]
+    ack.delete()
 
-    ack_rule_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/ack/{OPENSSH_RECOMMENDATION_RULE_ID}/'
-    response = client.delete(
-        ack_rule_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
-
-    assert response.status_code == 204
-
-    response = client.get(
-        systems_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
-
-    assert response.status_code == 200
-    assert insights_uuids[0] in response.json()["host_ids"]
-    assert insights_uuids[1] in response.json()["host_ids"]
+    host_ids = rule.systems()['host_ids']
+    assert insights_uuids[0] in host_ids
+    assert insights_uuids[1] in host_ids

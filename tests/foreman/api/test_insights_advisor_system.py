@@ -12,7 +12,6 @@
 
 """
 
-from nailgun import client
 import pytest
 from wait_for import wait_for
 
@@ -38,27 +37,16 @@ def test_insights_systems(rhcloud_manifest_org, module_target_sat_insights, rhel
 
     :steps:
         1. Register a content host to Satellite with setup_insights enabled
-        2. Poll GET /insights_cloud/api/insights/v1/system until count > 0
+        2. Poll InsightsSystem listing until the host appears
 
     :expectedresults: The registered host appears in the Insights systems endpoint.
     """
+    sat, org = module_target_sat_insights, rhcloud_manifest_org
     insights_uuid = rhel_insights_vm.get_insights_id()
 
-    path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/system'
-
     def _check_systems():
-        response = client.get(
-            path,
-            auth=module_target_sat_insights.nailgun_cfg.auth,
-            verify=False,
-            headers={'Accept': 'application/json'},
-            params={'organization_id': rhcloud_manifest_org.id},
-        )
-        assert response.status_code == 200
-        return (
-            response.json()['meta']['count'] > 0
-            and response.json()['data'][0]['system_uuid'] == insights_uuid
-        )
+        results = sat.api.InsightsSystem(organization=org).search_json()
+        return results['meta']['count'] > 0 and results['data'][0]['system_uuid'] == insights_uuid
 
     wait_for(_check_systems, timeout=120, delay=10, handle_exception=True)
 
@@ -82,24 +70,18 @@ def test_insights_system_existing_with_rule(
         1. Register a content host with insights
         2. Create an SSH config vulnerability on the host
         3. Run insights-client to upload data
-        4. Poll GET /insights_cloud/api/insights/v1/system/{uuid}/reports until non-empty
+        4. Poll InsightsSystem.reports() until non-empty
 
     :expectedresults: The reports endpoint returns a non-empty list for the host.
     """
     create_insights_recommendation(rhel_insights_vm)
     insights_uuid = rhel_insights_vm.get_insights_id()
 
-    path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/system/{insights_uuid}/reports'
+    sat, org = module_target_sat_insights, rhcloud_manifest_org
+    system = sat.api.InsightsSystem(organization=org, id=insights_uuid)
 
-    def _check_systems():
-        response = client.get(
-            path,
-            auth=module_target_sat_insights.nailgun_cfg.auth,
-            verify=False,
-            headers={'Accept': 'application/json'},
-            params={'organization_id': rhcloud_manifest_org.id},
-        )
-        assert response.status_code == 200
-        return response.json() != [] and OPENSSH_RECOMMENDATION_RULE_ID in str(response.content)
+    def _check_reports():
+        reports = system.reports()
+        return reports and OPENSSH_RECOMMENDATION_RULE_ID in str(reports)
 
-    wait_for(_check_systems, timeout=120, delay=10, handle_exception=True)
+    wait_for(_check_reports, timeout=120, delay=10, handle_exception=True)

@@ -12,7 +12,6 @@
 
 """
 
-from nailgun import client
 import pytest
 from wait_for import wait_for
 
@@ -48,22 +47,15 @@ def test_insights_stats_overview_one_system(
     """
     create_insights_recommendation(rhel_insights_vm)
 
-    path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/stats/overview'
+    sat, org = module_target_sat_insights, rhcloud_manifest_org
+    overview = sat.api.InsightsStatsOverview(organization=org)
 
     def _check_systems():
-        response = client.get(
-            path,
-            auth=module_target_sat_insights.nailgun_cfg.auth,
-            verify=False,
-            headers={'Accept': 'application/json'},
-            params={'organization_id': rhcloud_manifest_org.id},
-        )
-        assert response.status_code == 200
-        assert response.json()['pathways'] == 0
-        assert response.json()['incidents'] == 0
-        assert response.json()['critical'] == 0
-
-        return response.json()['important'] == 1
+        result = overview.read()
+        assert result.pathways == 0
+        assert result.incidents == 0
+        assert result.critical == 0
+        return result.important == 1
 
     wait_for(_check_systems, timeout=120, delay=10, handle_exception=True)
 
@@ -97,67 +89,24 @@ def test_insights_stats_overview_after_ack(
     """
     create_insights_recommendation(rhel_insights_vm)
 
-    overview_path = (
-        f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/stats/overview'
-    )
+    sat, org = module_target_sat_insights, rhcloud_manifest_org
+    overview = sat.api.InsightsStatsOverview(organization=org)
 
     def _check_important():
-        response = client.get(
-            overview_path,
-            auth=module_target_sat_insights.nailgun_cfg.auth,
-            verify=False,
-            headers={'Accept': 'application/json'},
-            params={'organization_id': rhcloud_manifest_org.id},
-        )
-        assert response.status_code == 200
-        return response.json()['important'] == 1
+        return overview.read().important == 1
 
     wait_for(_check_important, timeout=120, delay=10, handle_exception=True)
 
-    ack_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/ack/'
-    response = client.post(
-        ack_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-        data={
-            'rule_id': OPENSSH_RECOMMENDATION_RULE_ID,
-            'justification': 'ack for overview test',
-        },
+    ack = sat.api.InsightsAck(
+        organization=org,
+        rule_id=OPENSSH_RECOMMENDATION_RULE_ID,
+        justification='ack for overview test',
     )
-
+    response = ack.create_raw()
     assert response.status_code == 200
 
-    response = client.get(
-        overview_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
+    assert overview.read().important == 0
 
-    assert response.status_code == 200
-    assert response.json()['important'] == 0
+    ack.delete()
 
-    ack_rule_path = f'{module_target_sat_insights.url}/insights_cloud/api/insights/v1/ack/{OPENSSH_RECOMMENDATION_RULE_ID}/'
-    response = client.delete(
-        ack_rule_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
-
-    assert response.status_code == 204
-
-    response = client.get(
-        overview_path,
-        auth=module_target_sat_insights.nailgun_cfg.auth,
-        verify=False,
-        headers={'Accept': 'application/json'},
-        params={'organization_id': rhcloud_manifest_org.id},
-    )
-
-    assert response.status_code == 200
-    assert response.json()['important'] == 1
+    assert overview.read().important == 1
