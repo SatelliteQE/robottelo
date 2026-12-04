@@ -94,14 +94,10 @@ jobs:
         branch: ${{ fromJson(needs.arrayconversion.outputs.branches) }}
     steps:
       - name: Tell me the branch name
+        env:
+          BRANCH_NAME: ${{ matrix.branch }}
         run: |
-          echo "Branch is: ${{ matrix.branch }}"
-
-      # Needed to avoid out-of-memory error
-      - name: Set Swap Space
-        uses: pierotofy/set-swap-space@master
-        with:
-          swap-size-gb: 10
+          echo "Branch is: $BRANCH_NAME"
 
       ## Robottelo Repo Checkout
       - uses: actions/checkout@v7.0.1
@@ -119,7 +115,7 @@ jobs:
       - name: Cherrypicking to zStream branch
         id: cherrypick
         if: ${{ startsWith(matrix.branch, '6.') && matrix.branch != needs.get-parentPR-details.outputs.base_ref }}
-        uses: jyejare/github-cherry-pick-action@main
+        uses: jyejare/github-cherry-pick-action@1192a1ba5c74c583f16f8e4d9e054fdebd5ab435 # main
         with:
           token: ${{ secrets.CHERRYPICK_PAT }}
           pull_number: ${{ env.number }}
@@ -157,8 +153,9 @@ jobs:
       - name: Check if cherrypick pr is created
         id: search_pr
         if: always()
+        env:
+          PR_TITLE: "[${{ matrix.branch }}] ${{ needs.get-parentPR-details.outputs.title }}"
         run: |
-          PR_TITLE="[${{ matrix.branch }}] ${{ needs.get-parentPR-details.outputs.title }}"
           API_URL="https://api.github.com/repos/${{ github.repository }}/pulls?state=open"
           PR_SEARCH_RESULT=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" "$API_URL" | jq --arg title "$PR_TITLE" '.[] | select(.title == $title)')
           if [ -n "$PR_SEARCH_RESULT" ]; then
