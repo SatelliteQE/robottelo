@@ -340,6 +340,7 @@ class TestAzureRMFinishTemplateProvisioning:
         Provisions the host on AzureRM using Finish template
         Later in tests this host will be used to perform assertions
         """
+        sat_azure.provisioning_ssh_jump_host()
         with (
             sat_azure.hammer_api_timeout(),
             sat_azure.skip_yum_update_during_provisioning(template='Kickstart default finish'),
@@ -472,6 +473,7 @@ class TestAzureRMUserDataProvisioning:
         Provisions the host on AzureRM using UserData template
         Later in tests this host will be used to perform assertions
         """
+        sat_azure.provisioning_ssh_jump_host()
         with (
             sat_azure.hammer_api_timeout(),
             sat_azure.skip_yum_update_during_provisioning(template='Kickstart default user data'),
