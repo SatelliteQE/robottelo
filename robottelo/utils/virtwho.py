@@ -248,7 +248,10 @@ def _get_hypervisor_mapping(hypervisor_type):
         if not line:
             continue
         # Check if this line contains the start of a hypervisor mapping JSON
-        if 'Host-to-guest mapping being sent to' in line or 'Sending updated Host-to-guest mapping to' in line:
+        if (
+            'Host-to-guest mapping being sent to' in line
+            or 'Sending updated Host-to-guest mapping to' in line
+        ):
             # Save previous entry if exists
             if entry:
                 mapping.append(_parse_entry(entry))
@@ -301,7 +304,10 @@ def get_hypervisor_ahv_mapping(hypervisor_type):
         if not line:
             continue
         # Check if this line contains the start of a hypervisor mapping JSON
-        if 'Host-to-guest mapping being sent to' in line or 'Sending updated Host-to-guest mapping to' in line:
+        if (
+            'Host-to-guest mapping being sent to' in line
+            or 'Sending updated Host-to-guest mapping to' in line
+        ):
             # Save previous entry if exists
             if entry:
                 mapping.append(_parse_entry(entry))
@@ -385,7 +391,10 @@ def deploy_validation_on_host(hypervisor_type, host):
         if not line:
             continue
         # Check if this line contains the start of a hypervisor mapping JSON
-        if 'Host-to-guest mapping being sent to' in line or 'Sending updated Host-to-guest mapping to' in line:
+        if (
+            'Host-to-guest mapping being sent to' in line
+            or 'Sending updated Host-to-guest mapping to' in line
+        ):
             # Save previous entry if exists
             if entry:
                 mapping.append(_parse_entry(entry))
