@@ -256,6 +256,24 @@ def _get_hypervisor_mapping(hypervisor_type):
     else:
         mapping.append(_parse_entry(entry))
     mapping = [_ for _ in mapping if _ is not None]
+
+    # Debug: Check if mapping is empty
+    if not mapping:
+        # Find lines that look like they might contain JSON
+        json_like_lines = [l for l in logs.split('\n') if '{' in l or '}' in l]
+        logger.error(
+            f"Failed to parse hypervisor mapping from rhsm.log. "
+            f"Total lines: {len(logs.split('\\n'))}, "
+            f"Lines with brackets: {len(json_like_lines)}, "
+            f"Last entry attempted: {entry!r}\n"
+            f"Sample lines with brackets (first 5):\n" + '\n'.join(json_like_lines[:5])
+        )
+        raise VirtWhoError(
+            f"Failed to parse hypervisor mapping from rhsm.log. "
+            f"No valid JSON entries found. Check if virt-who reported successfully. "
+            f"Found {len(json_like_lines)} lines with JSON brackets but couldn't parse them."
+        )
+
     # Always check the last json section to get the hypervisorId
     for item in mapping[-1]['hypervisors']:
         for guest in item['guestIds']:
@@ -369,6 +387,23 @@ def deploy_validation_on_host(hypervisor_type, host):
     else:
         mapping.append(_parse_entry(entry))
     mapping = [m for m in mapping if m is not None]
+
+    # Check if we got any valid mapping data
+    if not mapping:
+        json_like_lines = [l for l in logs.split('\n') if '{' in l or '}' in l]
+        logger.error(
+            f"Failed to parse hypervisor mapping from rhsm.log on {host.hostname}. "
+            f"Total lines: {len(logs.split('\\n'))}, "
+            f"Lines with brackets: {len(json_like_lines)}, "
+            f"Last entry attempted: {entry!r}\n"
+            f"Sample lines with brackets (first 5):\n" + '\n'.join(json_like_lines[:5])
+        )
+        raise VirtWhoError(
+            f"Failed to parse hypervisor mapping from rhsm.log on {host.hostname}. "
+            f"No valid JSON entries found. Check if virt-who reported successfully. "
+            f"Found {len(json_like_lines)} lines with JSON brackets but couldn't parse them."
+        )
+
     hypervisor_name = None
     for item in mapping[-1]['hypervisors']:
         for guest in item['guestIds']:
