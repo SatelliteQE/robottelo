@@ -539,6 +539,22 @@ class ProvisioningSetup:
         container_identity = f'{ssh_dir}/id_rsa'
         container_config = f'{ssh_dir}/config'
 
+        # Workers sharing this Satellite may need to register it temporarily to install sshpass.
+        with FileLock(robottelo_tmp_dir / f'libvirt-sshpass-{self.hostname}', timeout=600):
+            if self.execute('rpm -q sshpass').status != 0:
+                was_subscribed = self.subscribed
+                if not was_subscribed:
+                    self.register_to_cdn()
+                try:
+                    result = self.execute('dnf -y install sshpass')
+                    assert result.status == 0, (
+                        f'Failed to install sshpass on {self.hostname}: {result.status=}\n'
+                        f'{result.stdout}\n{result.stderr}'
+                    )
+                finally:
+                    if not was_subscribed:
+                        self.unregister()
+
         key_dir_result = self.execute('mktemp -d /tmp/robottelo-libvirt.XXXXXX')
         assert key_dir_result.status == 0, (
             f'Could not create a temporary SSH key directory:\n'
