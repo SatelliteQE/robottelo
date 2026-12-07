@@ -64,11 +64,11 @@ def test_positive_repositories_validate(sat_maintain):
     [
         {
             'deploy_rhel_version': settings.server.version.rhel_version,
-            'deploy_flavor': 'satqe-ssd.disk.xxxl',
+            **settings.flavors.disk_xxxl,
         },
         {
             'deploy_rhel_version': settings.server.version.rhel_version,
-            'deploy_flavor': 'satqe-ssd.standard.std',
+            **settings.flavors.default,
         },
     ],
     ids=['default', 'medium'],
