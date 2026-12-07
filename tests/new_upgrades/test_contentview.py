@@ -131,3 +131,96 @@ def test_cv_upgrade_scenario(cv_upgrade_setup):
     content_view_json = cv.read_json()['environments'][0]
     cv.delete_from_environment(content_view_json['id'])
     assert len(cv.read_json()['environments']) == 0
+
+
+@pytest.fixture
+def cv_incremental_upgrade_setup(content_upgrade_shared_satellite, upgrade_action):
+    """Publish a content view and stage a second RPM before the upgrade."""
+    target_sat = content_upgrade_shared_satellite
+    with SharedResource(target_sat.hostname, upgrade_action, target_sat=target_sat) as sat_upgrade:
+        test_name = f'cv_incremental_upgrade_{gen_alpha()}'
+        org = target_sat.api.Organization(name=f'{test_name}_org').create()
+        product = target_sat.api.Product(organization=org, name=f'{test_name}_prod').create()
+        repo = target_sat.api.Repository(
+            product=product,
+            name=f'{test_name}_yum_repo',
+            content_type='yum',
+        ).create()
+        with (DataFile.DATA_DIR / 'ant-7.7.7-1.noarch.rpm').open('rb') as rpm:
+            repo.upload_content(files={'content': rpm})
+
+        cv = target_sat.publish_content_view(org, repo)
+        version_id = cv.version[0].id
+        original_package_ids = {
+            package.id
+            for package in target_sat.api.Package().search(
+                query={'content_view_version_id': version_id}
+            )
+        }
+        assert len(original_package_ids) == 1
+
+        with DataFile.RPM_TO_UPLOAD.open('rb') as rpm:
+            repo.upload_content(files={'content': rpm})
+
+        test_data = Box(
+            target_sat=target_sat,
+            repo_id=repo.id,
+            cv_id=cv.id,
+            version_id=version_id,
+            library_id=org.library.id,
+            original_package_ids=original_package_ids,
+        )
+        sat_upgrade.ready()
+        target_sat._session = None
+        yield test_data
+
+
+@pytest.mark.content_upgrades
+def test_positive_incremental_update_after_upgrade(cv_incremental_upgrade_setup):
+    """Preserve the original RPM when incrementally updating a pre-upgrade content view.
+
+    :id: postupgrade-c86d9c52-d04b-4669-926f-fd63fa3c0dfb
+
+    :steps:
+        1. Upload an RPM to a custom Yum repository and publish an unfiltered content view.
+        2. Upload a second RPM to the Library repository.
+        3. Upgrade Satellite.
+        4. Incrementally update the pre-upgrade content view version with the second RPM.
+
+    :expectedresults: Version 1.1 of the content view contains both RPMs.
+    """
+    setup = cv_incremental_upgrade_setup
+    target_sat = setup.target_sat
+    repo = target_sat.api.Repository(id=setup.repo_id)
+
+    library_packages = target_sat.api.Package(repository=repo).search()
+    library_package_ids = {package.id for package in library_packages}
+    added_package_ids = library_package_ids - setup.original_package_ids
+    assert len(added_package_ids) == 1
+
+    task = target_sat.api.ContentViewVersion().incremental_update(
+        data={
+            'content_view_version_environments': [
+                {
+                    'content_view_version_id': setup.version_id,
+                    'environment_ids': [setup.library_id],
+                }
+            ],
+            'add_content': {'package_ids': sorted(added_package_ids)},
+            'resolve_dependencies': False,
+        }
+    )
+    assert task['result'] == 'success'
+
+    cv = target_sat.api.ContentView(id=setup.cv_id).read()
+    (updated_version,) = [version for version in cv.version if version.id != setup.version_id]
+    assert updated_version.read().version == '1.1'
+    updated_package_ids = {
+        package.id
+        for package in target_sat.api.Package().search(
+            query={'content_view_version_id': updated_version.id}
+        )
+    }
+    assert updated_package_ids == setup.original_package_ids | added_package_ids, (
+        'The incremental version must contain the original RPM and the newly added RPM'
+    )
