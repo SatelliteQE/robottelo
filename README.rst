@@ -37,8 +37,9 @@ and optional dependencies with::
     ./setup-environment
     source .venv/bin/activate
 
-The script skips the virtual environment creation if you run it from inside
-an already-activated virtual environment.
+The script reuses an existing environment instead of recreating it, so you can
+rerun it to refresh the dependencies. If a virtual environment is already
+activated, the dependencies are installed into that one.
 
 This sets up only the project-local Python environment. Jenkins configuration,
 Vault credentials, Manifester settings, Broker credentials, and the Satellite

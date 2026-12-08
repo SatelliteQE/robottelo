@@ -9,14 +9,16 @@ if ! command -v uv >/dev/null 2>&1; then
   export PATH="${HOME}/.local/bin:${PATH}"
 fi
 
-if [[ -z "${VIRTUAL_ENV:-}" ]]; then
-  uv venv
-  source .venv/bin/activate
+env_dir="${VIRTUAL_ENV:-${UV_PROJECT_ENVIRONMENT:-.venv}}"
+
+if [[ ! -f "$env_dir/pyvenv.cfg" ]]; then
+  uv venv "$env_dir"
 fi
-uv pip install -r requirements.txt -r requirements-optional.txt
+
+uv pip install --python "$env_dir/bin/python" -r requirements.txt -r requirements-optional.txt
 
 printf "\n\nSetup complete.\n"
 
 if [[ -z "${VIRTUAL_ENV:-}" ]]; then
-printf "Activate the virtualenv 'source .venv/bin/activate'.\n"
+  printf 'Activate the virtualenv: source %q\n' "$env_dir/bin/activate"
 fi
