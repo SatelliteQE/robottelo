@@ -228,8 +228,9 @@ def _get_hypervisor_mapping(hypervisor_type):
     :raises: VirtWhoError: If hypervisor_name is None.
     :return: hypervisor_name and guest_name
     """
-    # Increase timeout for hypervisors like Nutanix Prism Central which can be slower
-    timeout = 60 if hypervisor_type == 'ahv' else 20
+    # Increased timeout to 60s to handle slower Jenkins/CI environments
+    # where network latency to hypervisor can delay initial virt-who report
+    timeout = 60
 
     wait_for(
         lambda: (
