@@ -31,6 +31,7 @@ from robottelo.utils.virtwho import (
     get_virtwho_status,
     hypervisor_guest_mapping_newcontent_ui,
     restart_virtwho_service,
+    runcmd,
     update_configure_option,
 )
 
@@ -411,10 +412,17 @@ class TestVirtwhoConfigforEsx:
                 target_sat=target_sat,
             )
             assert org_session.virtwho_configure.search(name)[0]['Status'] == 'ok'
+            # Get config file before deleting from Satellite
+            config_id = get_configure_id(name, target_sat)
+            config_file = get_configure_file(config_id)
+            # Delete config from Satellite (invalidates credentials)
             org_session.virtwho_configure.delete(name)
             assert not org_session.virtwho_configure.search(name)
+            # Modify config file to trigger virt-who to attempt connection
+            # (similar to how test_positive_virtwho_reporter_role works)
+            runcmd(f'echo "# Config deleted from Satellite" >> {config_file}')
             restart_virtwho_service()
-            # Wait for virt-who to attempt connection and log errors after config deletion
+            # Virt-who should log error because credentials are now invalid on Satellite
             wait_for(
                 lambda: get_virtwho_status() == 'logerror',
                 timeout=60,
