@@ -263,8 +263,7 @@ def _get_hypervisor_mapping(hypervisor_type):
             if line[0].isdigit():
                 mapping.append(_parse_entry(entry))
                 entry = None
-            else:
-                # Continue building the current JSON entry
+            elif line[0] in ' \t{"[]},':
                 entry += '\n' + line
 
     # Don't forget the last entry if log ended without a new timestamp
@@ -319,8 +318,7 @@ def get_hypervisor_ahv_mapping(hypervisor_type):
             if line[0].isdigit():
                 mapping.append(_parse_entry(entry))
                 entry = None
-            else:
-                # Continue building the current JSON entry
+            elif line[0] in ' \t{"[]},':
                 entry += '\n' + line
 
     # Don't forget the last entry if log ended without a new timestamp
@@ -406,8 +404,7 @@ def deploy_validation_on_host(hypervisor_type, host):
             if line[0].isdigit():
                 mapping.append(_parse_entry(entry))
                 entry = None
-            else:
-                # Continue building the current JSON entry
+            elif line[0] in ' \t{"[]},':
                 entry += '\n' + line
 
     # Don't forget the last entry if log ended without a new timestamp
