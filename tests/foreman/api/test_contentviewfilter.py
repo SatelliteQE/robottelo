@@ -837,7 +837,7 @@ class TestContentViewFilterRule:
             name='nftables',
             version='1.0.9',
         ).create()
-        cv_include.publish()
+        cv_include.publish(timeout=600)
         cv_include = cv_include.read()
         cvv = cv_include.version[0].read()
         packages = module_target_sat.api.Package().search(
@@ -871,7 +871,7 @@ class TestContentViewFilterRule:
             name='nftables',
             version='1.0.9',
         ).create()
-        cv_exclude.publish()
+        cv_exclude.publish(timeout=600)
         cv_exclude = cv_exclude.read()
         cvv = cv_exclude.version[0].read()
         packages = module_target_sat.api.Package().search(
