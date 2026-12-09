@@ -31,17 +31,14 @@ from robottelo.utils.virtwho import (
     get_virtwho_status,
     hypervisor_guest_mapping_newcontent_ui,
     restart_virtwho_service,
+    runcmd,
     update_configure_option,
 )
-
-# TODO: Remove this marker when SAT-44794 is complete.
-pytestmark = pytest.mark.foreman_installer
 
 
 @pytest.mark.usefixtures('delete_host')
 class TestVirtwhoConfigforEsx:
     @pytest.mark.upgrade
-    @pytest.mark.parametrize('deploy_type_ui', ['script'], indirect=True)
     def test_positive_deploy_configure_by_script(
         self,
         module_sca_manifest_org,
@@ -69,6 +66,37 @@ class TestVirtwhoConfigforEsx:
         assert org_session.virtwho_configure.search(form_data_ui['name'])[0]['Status'] == 'ok'
 
         # Check Hypervisor host subscription status and hypervisor host and virtual guest mapping in UI
+        hypervisor_guest_mapping_newcontent_ui(
+            org_session, default_location, hypervisor_name, guest_name
+        )
+
+    @pytest.mark.no_containers
+    @pytest.mark.rhel_ver_match([settings.content_host.default_rhel_version])
+    def test_positive_deploy_configure_by_job(
+        self,
+        org_session,
+        deploy_via_job_ui,
+        default_location,
+    ):
+        """Verify virt-who configuration deployed via Ansible REX job.
+
+        :id: c05a3927-0ea7-45a7-abd2-47ab375ac0a9
+
+        :steps:
+            1. Run the 'Deploy virt-who Config' Ansible REX job targeting the Satellite
+            2. Verify virt-who service is running and reporting
+            3. Check hypervisor and guest mapping in UI
+
+        :expectedresults:
+            1. Ansible REX job completes successfully
+            2. virt-who service reports hypervisor-guest mapping
+            3. Hypervisor host and virtual guest are visible in UI
+
+        :Verifies: SAT-46996
+
+        :CaseImportance: High
+        """
+        hypervisor_name, guest_name = deploy_via_job_ui
         hypervisor_guest_mapping_newcontent_ui(
             org_session, default_location, hypervisor_name, guest_name
         )
@@ -379,14 +407,22 @@ class TestVirtwhoConfigforEsx:
             deploy_configure_by_script(
                 script,
                 form_data_ui['hypervisor_type'],
+                debug=True,
                 org=module_sca_manifest_org.label,
                 target_sat=target_sat,
             )
             assert org_session.virtwho_configure.search(name)[0]['Status'] == 'ok'
+            # Get config file before deleting from Satellite
+            config_id = get_configure_id(name, target_sat)
+            config_file = get_configure_file(config_id)
+            # Delete config from Satellite (invalidates credentials)
             org_session.virtwho_configure.delete(name)
             assert not org_session.virtwho_configure.search(name)
+            # Modify config file to trigger virt-who to attempt connection
+            # (similar to how test_positive_virtwho_reporter_role works)
+            runcmd(f'echo "# Config deleted from Satellite" >> {config_file}')
             restart_virtwho_service()
-            # Wait for virt-who to attempt connection and log errors after config deletion
+            # Virt-who should log error because credentials are now invalid on Satellite
             wait_for(
                 lambda: get_virtwho_status() == 'logerror',
                 timeout=60,
@@ -431,6 +467,7 @@ class TestVirtwhoConfigforEsx:
             deploy_configure_by_script(
                 script,
                 form_data_ui['hypervisor_type'],
+                debug=True,
                 org=module_sca_manifest_org.label,
                 target_sat=target_sat,
             )
@@ -491,6 +528,7 @@ class TestVirtwhoConfigforEsx:
             deploy_configure_by_script(
                 script,
                 form_data_ui['hypervisor_type'],
+                debug=True,
                 org=module_sca_manifest_org.label,
                 target_sat=target_sat,
             )
@@ -556,6 +594,7 @@ class TestVirtwhoConfigforEsx:
             deploy_configure_by_script(
                 script,
                 form_data_ui['hypervisor_type'],
+                debug=True,
                 org=module_sca_manifest_org.label,
                 target_sat=target_sat,
             )
@@ -683,7 +722,6 @@ class TestVirtwhoConfigforEsx:
         results = org_session.virtwho_configure.read(name)
         assert 'encrypted_password=$cr_password' in results['deploy']['script']
 
-    @pytest.mark.parametrize('deploy_type_ui', ['script'], indirect=True)
     def test_positive_minimal_report_hypervisor(
         self, module_sca_manifest_org, org_session, form_data_ui, deploy_type_ui, module_target_sat
     ):
