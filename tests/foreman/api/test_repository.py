@@ -24,6 +24,7 @@ from nailgun import client
 from nailgun.entity_mixins import TaskFailedError, call_entity_method_with_timeout
 import pytest
 from requests.exceptions import HTTPError
+from wait_for import wait_for
 
 from robottelo import constants
 from robottelo.config import settings
