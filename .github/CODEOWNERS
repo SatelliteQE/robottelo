@@ -379,6 +379,17 @@ tests/upgrades/test_role.py @SatelliteQE/team-endeavour
 tests/upgrades/test_user.py @SatelliteQE/team-endeavour
 tests/upgrades/test_usergroup.py @SatelliteQE/team-endeavour
 
+# IOP
+
+robottelo/iop/connector.py @SatelliteQE/iop
+
+tests/foreman/api/test_insights_advisor_hostack.py @SatelliteQE/iop
+tests/foreman/api/test_insights_advisor_overview.py @SatelliteQE/iop
+tests/foreman/api/test_insights_advisor_rule.py @SatelliteQE/iop
+tests/foreman/api/test_insights_advisor_system.py @SatelliteQE/iop
+tests/foreman/api/test_insights_vulnerability_endpoints.py @SatelliteQE/iop
+tests/foreman/ui/test_rhcloud_insights_vulnerability.py @SatelliteQE/iop
+
 # tests/foreman/data/
 tests/foreman/data/hammer_commands.json @SatelliteQE/team-nexus
 tests/foreman/data/usage_report.yml @SatelliteQE/team-endeavour
