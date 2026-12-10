@@ -940,6 +940,8 @@ class TestAnsibleAAPIntegration:
             1. All hosts managed by Satellite are added to Satellite inventory.
             2. Starting ansible-callback systemd service, starts a job_template execution in AAP
 
+        :BlockedBy: SAT-55163
+
         :Verifies: SAT-30761
 
         :customerscenario: true
