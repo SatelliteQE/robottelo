@@ -24,6 +24,7 @@ from nailgun import client
 from nailgun.entity_mixins import TaskFailedError, call_entity_method_with_timeout
 import pytest
 from requests.exceptions import HTTPError
+from wait_for import wait_for
 
 from robottelo import constants
 from robottelo.config import settings
@@ -1576,7 +1577,10 @@ class TestDockerRepository:
         """
         sync_task = repo.sync(synchronous=False)
         # Need to wait for sync to actually start up
-        time.sleep(2)
+        wait_for(
+            lambda: target_sat.api.ForemanTask(id=sync_task['id']).read().state == 'running',
+            timeout=5,
+        )
         target_sat.api.ForemanTask().bulk_cancel(data={"task_ids": [sync_task['id']]})
         sync_task = target_sat.api.ForemanTask(id=sync_task['id']).poll(must_succeed=False)
         assert 'Task canceled' in sync_task['humanized']['errors']
