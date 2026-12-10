@@ -31,6 +31,7 @@ wait-for==2.0
 wrapanapi==4.0.5
 
 # Get airgun, nailgun and upgrade from master
-airgun @ git+https://github.com/SatelliteQE/airgun.git@master#egg=airgun
+airgun @ git+https://github.com/Chyenne8/airgun.git@fix/capsule-content-table-locator#egg=airgun
 nailgun @ git+https://github.com/SatelliteQE/nailgun.git@master#egg=nailgun
 --editable .
+
