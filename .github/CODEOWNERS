@@ -23,21 +23,14 @@
 # Proton
 
 tests/foreman/api/test_rhcloud_inventory.py @SatelliteQE/team-proton
-tests/foreman/api/test_rhcloud_iop.py @SatelliteQE/team-proton
 tests/foreman/api/test_rhsm.py @SatelliteQE/team-proton
 tests/foreman/api/test_subscription.py @SatelliteQE/team-proton
 tests/foreman/cli/test_rhcloud_inventory.py @SatelliteQE/team-proton
-tests/foreman/cli/test_rhcloud_iop.py @SatelliteQE/team-proton
 tests/foreman/cli/test_subscription.py @SatelliteQE/team-proton
-tests/foreman/destructive/test_rhcloud_iop.py @SatelliteQE/team-proton
-tests/foreman/ui/test_rhcloud_insights.py @SatelliteQE/team-proton
-tests/foreman/ui/test_rhcloud_insights_vulnerability.py @SatelliteQE/team-proton
 tests/foreman/ui/test_rhcloud_inventory.py @SatelliteQE/team-proton
-tests/foreman/ui/test_rhcloud_iop.py @SatelliteQE/team-proton
 tests/foreman/ui/test_subscription.py @SatelliteQE/team-proton
 tests/foreman/virtwho/ @SatelliteQE/team-proton
 tests/new_upgrades/test_client.py @SatelliteQE/team-atlas
-tests/new_upgrades/test_rhcloud_iop.py @SatelliteQE/team-proton
 tests/new_upgrades/test_subscription.py @SatelliteQE/team-proton
 tests/new_upgrades/test_virtwho.py @SatelliteQE/team-proton
 tests/upgrades/test_subscription.py @SatelliteQE/team-proton
@@ -388,7 +381,13 @@ tests/foreman/api/test_insights_advisor_overview.py @SatelliteQE/iop
 tests/foreman/api/test_insights_advisor_rule.py @SatelliteQE/iop
 tests/foreman/api/test_insights_advisor_system.py @SatelliteQE/iop
 tests/foreman/api/test_insights_vulnerability_endpoints.py @SatelliteQE/iop
-tests/foreman/ui/test_rhcloud_insights_vulnerability.py @SatelliteQE/iop
+tests/foreman/ui/test_rhcloud_insights_vulnerability.py @SatelliteQE/iop @SatelliteQE/team-proton
+tests/foreman/ui/test_rhcloud_insights.py @SatelliteQE/iop @SatelliteQE/team-proton
+tests/foreman/api/test_rhcloud_iop.py @SatelliteQE/iop @SatelliteQE/team-proton
+tests/foreman/cli/test_rhcloud_iop.py @SatelliteQE/iop @SatelliteQE/team-proton
+tests/foreman/destructive/test_rhcloud_iop.py @SatelliteQE/iop @SatelliteQE/team-proton
+tests/foreman/ui/test_rhcloud_iop.py @SatelliteQE/iop @SatelliteQE/team-proton
+tests/new_upgrades/test_rhcloud_iop.py @SatelliteQE/iop @SatelliteQE/team-proton
 
 # tests/foreman/data/
 tests/foreman/data/hammer_commands.json @SatelliteQE/team-nexus
