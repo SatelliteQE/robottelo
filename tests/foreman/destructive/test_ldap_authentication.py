@@ -84,8 +84,8 @@ def groups_teardown(module_target_sat):
 
 
 @pytest.fixture
-def rhsso_groups_teardown(module_target_sat, default_sso_host):
-    """Teardown the rhsso groups"""
+def sso_groups_teardown(module_target_sat, default_sso_host):
+    """Teardown the sso groups"""
     yield
     for group_name in ('sat_users', 'sat_admins'):
         default_sso_host.delete_sso_group(group_name)
@@ -290,34 +290,32 @@ def test_single_sign_on_ldap_ad_server(
     assert f'{url}/new/hosts' in result.stdout
 
 
-def test_single_sign_on_using_rhsso(
-    enable_external_auth_rhsso, rhsso_setting_setup, module_target_sat
-):
-    """Verify the single sign-on functionality with external authentication RH-SSO
+def test_single_sign_on_using_rhbk(enable_external_auth_sso, rhbk_setting_setup, module_target_sat):
+    """Verify the single sign-on functionality with external authentication
 
     :id: 18a77de8-570f-11ea-a202-d46d6dd3b5b2
 
-    :setup: Enroll the RH-SSO Configuration for External Authentication
+    :setup: Enroll the RHBK SSO Configuration for External Authentication
 
     :verifies: SAT-40322
 
     :BlockedBy: SAT-33225
 
     :steps:
-        1. Create Mappers on RHSSO Instance and Update the Settings in Satellite
-        2. Login into Satellite using RHSSO login page redirected by Satellite
+        1. Create Mappers on RHBK SSO Instance and Update the Settings in Satellite
+        2. Login into Satellite using SSO login page redirected by Satellite
 
-    :expectedresults: After entering the login details in RHSSO page user should
+    :expectedresults: After entering the login details in SSO page user should
         logged into Satellite
     """
     with module_target_sat.ui_session(login=False) as session:
         session.rhsso_login.login(
-            {'username': settings.rhsso.rhsso_user, 'password': settings.rhsso.rhsso_password}
+            {'username': settings.rhbk.rhbk_user, 'password': settings.rhbk.rhbk_password}
         )
         with pytest.raises(NavigationTriesExceeded):
             session.user.search('')
         actual_user = session.task.read_all(widget_names="current_user")['current_user']
-        assert settings.rhsso.rhsso_user in actual_user
+        assert settings.rhbk.rhbk_user in actual_user
         # logout verification for SAT-40322
         setting_object = module_target_sat.api.Setting().search(
             query={'search': 'name=login_delegation_logout_url'}
@@ -338,16 +336,16 @@ def test_single_sign_on_using_rhsso(
             setting_object.update({'value'})
 
 
-def test_external_logout_rhsso(rhsso_setting_setup, enable_external_auth_rhsso, module_target_sat):
-    """Verify the external logout page navigation with external authentication RH-SSO
+def test_external_logout_rhbk(rhbk_setting_setup, enable_external_auth_sso, module_target_sat):
+    """Verify the external logout page navigation with external authentication
 
     :id: 87b5e08e-69c6-11ea-8126-e74d80ea4308
 
-    :setup: Enroll the RH-SSO Configuration for External Authentication
+    :setup: Enroll the RHBK Configuration for External Authentication
 
     :steps:
-        1. Create Mappers on RHSSO Instance and Update the Settings in Satellite
-        2. Login into Satellite using RHSSO login page redirected by Satellite
+        1. Create Mappers on RHBK SSO Instance and Update the Settings in Satellite
+        2. Login into Satellite using SSO login page redirected by Satellite
         3. Logout from Satellite and Verify the external_logout page displayed
 
     :expectedresults: After logout from Satellite navigate should be external_loout page
@@ -356,31 +354,31 @@ def test_external_logout_rhsso(rhsso_setting_setup, enable_external_auth_rhsso, 
     """
     with module_target_sat.ui_session(login=False) as session:
         login_details = {
-            'username': settings.rhsso.rhsso_user,
-            'password': settings.rhsso.rhsso_password,
+            'username': settings.rhbk.rhbk_user,
+            'password': settings.rhbk.rhbk_password,
         }
         session.rhsso_login.login(login_details)
         view = session.rhsso_login.logout()
         assert view['login_again'] == 'Click to log in again'
         session.rhsso_login.login(login_details, external_login=True)
         actual_user = session.task.read_all(widget_names='current_user')['current_user']
-        assert settings.rhsso.rhsso_user in actual_user
+        assert settings.rhbk.rhbk_user in actual_user
 
 
-def test_session_expire_rhsso_idle_timeout(
-    rhsso_setting_setup,
-    enable_external_auth_rhsso,
-    rhsso_setting_setup_with_timeout,
+def test_session_expire_rhbk_idle_timeout(
+    rhbk_setting_setup,
+    enable_external_auth_sso,
+    rhbk_setting_setup_with_timeout,
     module_target_sat,
     default_sso_host,
 ):
-    """Verify the idle session expiration timeout with external authentication RH-SSO
+    """Verify the idle session expiration timeout with external authentication
 
     :id: 80247b30-a988-11ea-943c-d46d6dd3b5b2
 
     :steps:
         1. Change the idle timeout settings for the External Authentication
-        2. Login into Satellite using RHSSO login and wait for the idle timeout
+        2. Login into Satellite using SSO login and wait for the idle timeout
 
     :CaseImportance: Medium
 
@@ -391,7 +389,7 @@ def test_session_expire_rhsso_idle_timeout(
     """
     with module_target_sat.ui_session(login=False) as session:
         session.rhsso_login.login(
-            {'username': settings.rhsso.rhsso_user, 'password': settings.rhsso.rhsso_password}
+            {'username': settings.rhbk.rhbk_user, 'password': settings.rhbk.rhbk_password}
         )
         sleep(
             150
@@ -401,9 +399,9 @@ def test_session_expire_rhsso_idle_timeout(
         assert error.typename == 'NavigationTriesExceeded'
 
 
-def test_external_new_user_login_and_check_count_rhsso(
-    enable_external_auth_rhsso,
-    rhsso_setting_setup,
+def test_external_new_user_login_and_check_count_rhbk(
+    enable_external_auth_sso,
+    rhbk_setting_setup,
     external_user_count,
     module_target_sat,
     default_sso_host,
@@ -412,57 +410,57 @@ def test_external_new_user_login_and_check_count_rhsso(
 
     :id: bf938ea2-6df9-11ea-a7cf-951107ed0bbb
 
-    :setup: Enroll the RH-SSO Configuration for External Authentication
+    :setup: Enroll the RHBK SSO Configuration for External Authentication
 
     :CaseImportance: Medium
 
     :steps:
-        1. Create new user on RHSSO Instance and Update the Settings in Satellite
+        1. Create new user on RHBK SSO Instance and Update the Settings in Satellite
         2. Verify the login for that user
 
     :CaseImportance: Medium
 
     :BlockedBy: SAT-33225
 
-    :expectedresults: New User created in RHSSO server should able to get log-in
+    :expectedresults: New User created in SSO server should able to get log-in
         and correct count shown for external users
     """
     client_id = default_sso_host.get_sso_client_id()
     user_details = default_sso_host.create_new_sso_user(client_id)
     login_details = {
         'username': user_details['username'],
-        'password': settings.rhsso.rhsso_password,
+        'password': settings.rhbk.rhbk_password,
     }
-    with module_target_sat.ui_session(login=False) as rhsso_session:
-        rhsso_session.rhsso_login.login(login_details)
-        actual_user = rhsso_session.task.read_all(widget_names='current_user')['current_user']
+    with module_target_sat.ui_session(login=False) as sso_session:
+        sso_session.rhsso_login.login(login_details)
+        actual_user = sso_session.task.read_all(widget_names='current_user')['current_user']
         assert user_details['firstName'] in actual_user
     users = module_target_sat.api.User().search()
     updated_count = len([user for user in users if user.auth_source_name == 'External'])
     assert updated_count == external_user_count + 1
     # checking delete user can't login anymore
     default_sso_host.delete_sso_user(user_details['username'])
-    with module_target_sat.ui_session(login=False) as rhsso_session:
-        result = rhsso_session.rhsso_login.login(login_details)
+    with module_target_sat.ui_session(login=False) as sso_session:
+        result = sso_session.rhsso_login.login(login_details)
         # Verify that login failed and error message is displayed
         assert result is not None, "Expected login to fail and return error"
         assert 'error_message' in result
         assert 'Invalid username or password' in result['error_message']
         # Also verify that attempting to navigate fails with exception
         with pytest.raises(NavigationTriesExceeded) as error:
-            rhsso_session.task.read_all()
+            sso_session.task.read_all()
         assert error.typename == 'NavigationTriesExceeded'
 
 
-def test_login_failure_rhsso_user_if_internal_user_exist(
-    rhsso_setting_setup,
-    enable_external_auth_rhsso,
+def test_login_failure_rhbk_user_if_internal_user_exist(
+    rhbk_setting_setup,
+    enable_external_auth_sso,
     module_org,
     module_location,
     module_target_sat,
     default_sso_host,
 ):
-    """Verify the failure of login for the external rhsso user in case same username
+    """Verify the failure of login for the external sso user in case same username
     internal user exists
 
     :id: e573902c-ed1a-11ea-835a-d46d6dd3b5b2
@@ -477,10 +475,10 @@ def test_login_failure_rhsso_user_if_internal_user_exist(
 
     :steps:
         1. create an internal user
-        2. create a rhsso user with same username mentioned in internal user
-        3. update the satellite to use rhsso and now try login using external rhsso user
+        2. create a sso user with same username mentioned in internal user
+        3. update the satellite to use sso and now try login using external sso user
 
-    :expectedresults: external rhsso user should not able to login with same username as internal
+    :expectedresults: external sso user should not able to login with same username as internal
     """
     username = gen_string('alpha')
     module_target_sat.api.User(
@@ -488,31 +486,31 @@ def test_login_failure_rhsso_user_if_internal_user_exist(
         default_organization=module_org,
         default_location=module_location,
         login=username,
-        password=settings.rhsso.rhsso_password,
+        password=settings.rhbk.rhbk_password,
     ).create()
-    external_rhsso_user = default_sso_host.create_new_sso_user(username=username)
+    external_sso_user = default_sso_host.create_new_sso_user(username=username)
     login_details = {
-        'username': external_rhsso_user['username'],
-        'password': settings.rhsso.rhsso_password,
+        'username': external_sso_user['username'],
+        'password': settings.rhbk.rhbk_password,
     }
-    with module_target_sat.ui_session(login=False) as rhsso_session:
-        rhsso_session.rhsso_login.login(login_details)
+    with module_target_sat.ui_session(login=False) as sso_session:
+        sso_session.rhsso_login.login(login_details)
         with pytest.raises(NavigationTriesExceeded) as error:
-            rhsso_session.task.read_all()
+            sso_session.task.read_all()
         assert error.typename == 'NavigationTriesExceeded'
 
 
-def test_user_permissions_rhsso_user_after_group_delete(
-    rhsso_setting_setup,
-    enable_external_auth_rhsso,
+def test_user_permissions_rhbk_user_after_group_delete(
+    rhbk_setting_setup,
+    enable_external_auth_sso,
     session,
     module_org,
     module_location,
     module_target_sat,
     default_sso_host,
 ):
-    """Verify the rhsso user permissions in satellite should get revoked after the
-        termination of rhsso user's external rhsso group
+    """Verify the sso user permissions in satellite should get revoked after the
+        termination of sso user's external sso group
 
     :id: 782926c0-d109-41a0-af7a-bffd658f59d7
 
@@ -522,19 +520,19 @@ def test_user_permissions_rhsso_user_after_group_delete(
 
     :steps:
         1. create usergroup with admin permissions respectively
-        2. assigned that group to rhsso user
-        3. verify the permission of the rhsso user in Satellite
-        4. delete the rhsso group
+        2. assigned that group to sso user
+        3. verify the permission of the sso user in Satellite
+        4. delete the sso group
 
-    :expectedresults: external rhsso user's permissions should get revoked after external rhsso
+    :expectedresults: external sso user's permissions should get revoked after external sso
         group deletion.
     """
     default_sso_host.get_sso_client_id()
-    username = settings.rhsso.rhsso_user
+    username = settings.rhbk.rhbk_user
     location_name = gen_string('alpha')
     login_details = {
         'username': username,
-        'password': settings.rhsso.rhsso_password,
+        'password': settings.rhbk.rhbk_password,
     }
 
     group_name = gen_string('alpha')
@@ -552,36 +550,36 @@ def test_user_permissions_rhsso_user_after_group_delete(
         }
     )
 
-    # verify the rhsso-user permissions
-    with module_target_sat.ui_session(login=False) as rhsso_session:
-        rhsso_session.rhsso_login.login(login_details)
-        rhsso_session.location.create({'name': location_name})
-        assert rhsso_session.location.search(location_name)[0]['Name'] == location_name
-        current_user = rhsso_session.location.read(location_name, 'current_user')['current_user']
+    # verify the sso-user permissions
+    with module_target_sat.ui_session(login=False) as sso_session:
+        sso_session.rhsso_login.login(login_details)
+        sso_session.location.create({'name': location_name})
+        assert sso_session.location.search(location_name)[0]['Name'] == location_name
+        current_user = sso_session.location.read(location_name, 'current_user')['current_user']
         assert login_details['username'] in current_user
 
-    # delete the rhsso group and verify the rhsso-user permissions
+    # delete the sso group and verify the sso-user permissions
     default_sso_host.delete_sso_group(group_name=group_name)
-    with module_target_sat.ui_session(login=False) as rhsso_session:
-        rhsso_session.rhsso_login.login(login_details)
+    with module_target_sat.ui_session(login=False) as sso_session:
+        sso_session.rhsso_login.login(login_details)
         with pytest.raises(NavigationTriesExceeded) as error:
-            rhsso_session.location.create({'name': location_name})
+            sso_session.location.create({'name': location_name})
         assert error.typename == 'NavigationTriesExceeded'
 
 
-def test_user_permissions_rhsso_user_multiple_group(
-    rhsso_setting_setup,
-    enable_external_auth_rhsso,
+def test_user_permissions_sso_user_multiple_group(
+    rhbk_setting_setup,
+    enable_external_auth_sso,
     session,
     module_org,
     module_location,
     groups_teardown,
-    rhsso_groups_teardown,
+    sso_groups_teardown,
     module_target_sat,
     default_sso_host,
 ):
-    """Verify the permissions of the rhsso user, if it exists in multiple groups (admin/non-admin).
-        The rhsso user should contain the highest level of permissions from among the
+    """Verify the permissions of the sso user, if it exists in multiple groups (admin/non-admin).
+        The sso user should contain the highest level of permissions from among the
         multiple groups. In this case, it should contain the admin permissions.
 
     :id: 311a2180-d5ea-4bbb-a147-25697fdebac7
@@ -593,18 +591,18 @@ def test_user_permissions_rhsso_user_multiple_group(
     :steps:
         1. create sat_users and sat_admins usergroups with non-admin and admin
             permissions respectively
-        2. assigned these groups to rhsso user
-        3. verify the permission of the rhsso user in Satellite
+        2. assigned these groups to sso user
+        3. verify the permission of the sso user in Satellite
 
-    :expectedresults: external rhsso user have highest level of permissions from among the
+    :expectedresults: external sso user have highest level of permissions from among the
         multiple groups.
     """
     default_sso_host.get_sso_client_id()
-    username = settings.rhsso.rhsso_user
+    username = settings.rhbk.rhbk_user
     location_name = gen_string('alpha')
     login_details = {
         'username': username,
-        'password': settings.rhsso.rhsso_password,
+        'password': settings.rhbk.rhbk_password,
     }
     katello_role = module_target_sat.api.Role().create()
     module_target_sat.api.Filter(
@@ -618,7 +616,7 @@ def test_user_permissions_rhsso_user_multiple_group(
     arguments = [{'roles': katello_role.name}, {'admin': 1}]
     external_auth_source = module_target_sat.cli.ExternalAuthSource.info({'name': "External"})
     for group_name, argument in zip(group_names, arguments, strict=True):
-        # adding/creating rhsso groups
+        # adding/creating sso groups
         default_sso_host.create_group(group_name=group_name)
         default_sso_host.update_sso_user(username, group_name=group_name)
         argument['name'] = group_name
@@ -634,32 +632,32 @@ def test_user_permissions_rhsso_user_multiple_group(
         )
 
     # verify that user has highest level of permission
-    with module_target_sat.ui_session(login=False) as rhsso_session:
-        rhsso_session.rhsso_login.login(login_details)
-        rhsso_session.location.create({'name': location_name})
-        assert rhsso_session.location.search(location_name)[0]['Name'] == location_name
-        current_user = rhsso_session.location.read(location_name, 'current_user')['current_user']
+    with module_target_sat.ui_session(login=False) as sso_session:
+        sso_session.rhsso_login.login(login_details)
+        sso_session.location.create({'name': location_name})
+        assert sso_session.location.search(location_name)[0]['Name'] == location_name
+        current_user = sso_session.location.read(location_name, 'current_user')['current_user']
         assert login_details['username'] in current_user
 
 
 def test_totp_user_login(
-    enable_external_auth_rhsso, rhsso_setting_setup, ad_data, module_target_sat
+    enable_external_auth_sso, rhrhbk_setting_setup, ad_data, module_target_sat
 ):
-    """Verify the TOTP authentication of LDAP user interlinked with RH-SSO
+    """Verify the TOTP authentication of LDAP user interlinked with RHBK SSO
 
     :id: cf8dfa00-4f48-11eb-b7d5-d46d6dd3b5b2
 
-    :setup: Enroll the RH-SSO Configuration for External Authentication
+    :setup: Enroll the RHBK SSO Configuration for External Authentication
 
     :steps:
-        1. Setup the Satellite to integrate with RHSSO
-        2. Login into Satellite using LDAP user which is linked to RHSSO
+        1. Setup the Satellite to integrate with RHBK SSO
+        2. Login into Satellite using LDAP user which is linked to RHBK SSO
 
     :CaseImportance: Medium
 
     :BlockedBy: SAT-33225
 
-    :expectedresults: After entering the login details in RHSSO page user should
+    :expectedresults: After entering the login details in SSO page user should
         logged into Satellite
     """
     ad_data = ad_data()
@@ -667,31 +665,31 @@ def test_totp_user_login(
         'username': ad_data['ldap_user_name'],
         'password': ad_data['ldap_user_passwd'],
     }
-    with module_target_sat.ui_session(login=False) as rhsso_session:
-        totp = generate_otp(secret=settings.rhsso.totp_secret)
-        rhsso_session.rhsso_login.login(login_details, totp={'totp': totp})
-        assert rhsso_session.bookmark.search("controller = hosts")
+    with module_target_sat.ui_session(login=False) as sso_session:
+        totp = generate_otp(secret=settings.rhbk.totp_secret)
+        sso_session.rhsso_login.login(login_details, totp={'totp': totp})
+        assert sso_session.bookmark.search("controller = hosts")
 
 
-def test_permissions_external_ldap_mapped_rhsso_group(
-    rhsso_setting_setup, enable_external_auth_rhsso, ad_data, groups_teardown, module_target_sat
+def test_permissions_external_ldap_mapped_rhbk_group(
+    rhbk_setting_setup, enable_external_auth_sso, ad_data, groups_teardown, module_target_sat
 ):
     """Verify the usergroup permissions are synced correctly with LDAP usergroup mapped
-        with the rhsso. The ldap user gets right permissions based on the role
+        with the RHBK SSO. The ldap user gets right permissions based on the role
 
     :id: a7bd84b8-4f6c-11eb-8eb2-d46d6dd3b5b2
 
-    :setup: Enroll the RH-SSO Configuration for External Authentication
+    :setup: Enroll the RHBK SSO Configuration for External Authentication
 
     :steps:
-        1. Setup the Satellite to integrate with RHSSO
-        2. Create the user group and mapped with the external ldap rhsso user group
+        1. Setup the Satellite to integrate with RHBK SSO
+        2. Create the user group and mapped with the external ldap rhbk sso user group
 
     :CaseImportance: Medium
 
     :BlockedBy: SAT-33225
 
-    :expectedresults: The external ldap mapped rhsso user should contain the permissions
+    :expectedresults: The external ldap mapped rhbk sso user should contain the permissions
         based on the user group level
     """
     ad_data = ad_data()
@@ -709,10 +707,10 @@ def test_permissions_external_ldap_mapped_rhsso_group(
             }
         )
 
-    with module_target_sat.ui_session(login=False) as rhsso_session:
-        totp = generate_otp(secret=settings.rhsso.totp_secret)
-        rhsso_session.rhsso_login.login(login_details, totp={'totp': totp})
-        assert rhsso_session.user.search(ad_data['ldap_user_name']) is not None
+    with module_target_sat.ui_session(login=False) as sso_session:
+        totp = generate_otp(secret=settings.rhbk.totp_secret)
+        sso_session.rhsso_login.login(login_details, totp={'totp': totp})
+        assert sso_session.user.search(ad_data['ldap_user_name']) is not None
 
 
 @pytest.mark.parametrize('enable_api', [True], indirect=True)
