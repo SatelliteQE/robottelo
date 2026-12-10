@@ -102,7 +102,7 @@ def test_positive_end_to_end_azurerm_ft_host_provision(
     hostname = f'test-{gen_string("alpha")}'
     fqdn = f'{hostname}.{sat_azure_domain.name}'.lower()
     finishimg_image = module_azurerm_custom_finishimg.name
-
+    sat_azure.provisioning_ssh_jump_host()
     with sat_azure.ui_session() as session:
         session.organization.select(org_name=sat_azure_org.name)
         session.location.select(loc_name=sat_azure_loc.name)
@@ -196,6 +196,7 @@ def test_positive_azurerm_host_provision_ud(
     hostname = f'test-{gen_string("alpha")}'
     fqdn = f'{hostname}.{sat_azure_domain.name}'.lower()
     cloudimg_image = module_azurerm_cloudimg.name
+    sat_azure.provisioning_ssh_jump_host()
 
     with sat_azure.ui_session() as session:
         session.organization.select(org_name=sat_azure_org.name)
