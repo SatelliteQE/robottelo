@@ -83,14 +83,17 @@ class TestAnsibleCfgMgmt:
         SELECTED_VAR = gen_string('alpha')
         proxy_id = target_sat.nailgun_smart_proxy.id
         rhel_contenthost.enable_ipv6_dnf_and_rhsm_proxy()
+        is_rhel7 = rhel_contenthost.os_version.major == 7
+        if is_rhel7:
+            # Host initialization can install packages during registration.
+            rhel_contenthost.create_custom_repos(rhel7=settings.repos.rhel7_os)
         # disable batch tasks to test BZ#2154184
         target_sat.cli.Settings.set({'name': 'foreman_tasks_proxy_batch_trigger', 'value': 'false'})
         result = rhel_contenthost.register(
             module_sca_manifest_org, None, module_ak_with_cv.name, target_sat
         )
         assert result.status == 0, f'Failed to register host: {result.stderr}'
-        if rhel_contenthost.os_version.major <= 7:
-            rhel_contenthost.create_custom_repos(rhel7=settings.repos.rhel7_os)
+        if is_rhel7:
             assert rhel_contenthost.execute('yum install -y insights-client').status == 0
         target_host = rhel_contenthost.nailgun_host
 
