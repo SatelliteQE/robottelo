@@ -355,12 +355,9 @@ def common_test_positive_run_modules_and_roles(satellite, ansible_module, extra_
             'image',  # 500 error creating image, libvirt compute resource not configured
             'katello_hostgroup',  # smart proxy not found by hostname
             'katello_smart_proxy',  # unable to communicate with smart proxy
-            'luna_hostgroup',  # missing plugin: openscap
             'puppetclasses_import',  # missing plugin: puppet
             'puppet_environment',  # missing plugin: puppet
             'resource_info',  # expected >=1 instance_hosts resource, found 0
-            'scap_content',  # missing plugin: openscap
-            'scap_tailoring_file',  # missing plugin: openscap
             'smart_class_parameter',  # missing plugin: puppet
             'smart_class_parameter_override_value',  # missing plugin: puppet
             'smart_proxy_refresh',  # unable to communicate with smart proxy
