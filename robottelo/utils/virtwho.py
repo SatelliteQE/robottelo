@@ -269,10 +269,14 @@ def _get_hypervisor_mapping(hypervisor_type):
     timeout = 60 if hypervisor_type == 'ahv' else 20
 
     guest_name, guest_uuid = get_guest_info(hypervisor_type)
+    # fail_condition=[] is required: wait_for compares the result against
+    # fail_condition (default False) rather than testing truthiness, and
+    # [] == False is False, so without it an empty result ends the wait.
     mapping = wait_for(
         lambda: _parse_hypervisor_mappings(get_rhsm_log()),
         timeout=timeout,
         delay=2,
+        fail_condition=[],
     ).out
     hypervisor_name = None
     # Always check the last json section to get the hypervisorId
@@ -353,6 +357,7 @@ def deploy_validation_on_host(hypervisor_type, host):
         lambda: _parse_hypervisor_mappings(host.execute('cat /var/log/rhsm/rhsm.log').stdout),
         timeout=timeout,
         delay=2,
+        fail_condition=[],
     ).out
     hypervisor_name = None
     for item in mapping[-1]['hypervisors']:
