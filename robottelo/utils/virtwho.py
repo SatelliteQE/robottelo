@@ -8,13 +8,14 @@ import uuid
 from fauxfactory import gen_integer, gen_string, gen_url
 from nailgun import entities
 import requests
-from wait_for import wait_for
+from wait_for import TimedOutError, wait_for
 
 from robottelo import ssh
 from robottelo.cli.host import Host
 from robottelo.config import settings
 from robottelo.constants import REPOS
 from robottelo.hosts import ContentHost
+from robottelo.logging import logger
 
 ETC_VIRTWHO_CONFIG = "/etc/virt-who.conf"
 
@@ -272,12 +273,16 @@ def _get_hypervisor_mapping(hypervisor_type):
     # fail_condition=[] is required: wait_for compares the result against
     # fail_condition (default False) rather than testing truthiness, and
     # [] == False is False, so without it an empty result ends the wait.
-    mapping = wait_for(
-        lambda: _parse_hypervisor_mappings(get_rhsm_log()),
-        timeout=timeout,
-        delay=2,
-        fail_condition=[],
-    ).out
+    try:
+        mapping = wait_for(
+            lambda: _parse_hypervisor_mappings(get_rhsm_log()),
+            timeout=timeout,
+            delay=2,
+            fail_condition=[],
+        ).out
+    except TimedOutError:
+        logger.info('rhsm.log after waiting %ss for a mapping:\n%s', timeout, get_rhsm_log())
+        raise
     hypervisor_name = None
     # Always check the last json section to get the hypervisorId
     for item in mapping[-1]['hypervisors']:
