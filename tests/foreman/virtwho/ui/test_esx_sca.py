@@ -407,7 +407,6 @@ class TestVirtwhoConfigforEsx:
             deploy_configure_by_script(
                 script,
                 form_data_ui['hypervisor_type'],
-                debug=True,
                 org=module_sca_manifest_org.label,
                 target_sat=target_sat,
             )
@@ -467,7 +466,6 @@ class TestVirtwhoConfigforEsx:
             deploy_configure_by_script(
                 script,
                 form_data_ui['hypervisor_type'],
-                debug=True,
                 org=module_sca_manifest_org.label,
                 target_sat=target_sat,
             )
@@ -528,7 +526,6 @@ class TestVirtwhoConfigforEsx:
             deploy_configure_by_script(
                 script,
                 form_data_ui['hypervisor_type'],
-                debug=True,
                 org=module_sca_manifest_org.label,
                 target_sat=target_sat,
             )
@@ -594,7 +591,6 @@ class TestVirtwhoConfigforEsx:
             deploy_configure_by_script(
                 script,
                 form_data_ui['hypervisor_type'],
-                debug=True,
                 org=module_sca_manifest_org.label,
                 target_sat=target_sat,
             )
