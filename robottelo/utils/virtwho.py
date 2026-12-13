@@ -281,7 +281,7 @@ def _get_hypervisor_mapping(hypervisor_type):
             fail_condition=[],
         ).out
     except TimedOutError:
-        logger.info('rhsm.log after waiting %ss for a mapping:\n%s', timeout, get_rhsm_log())
+        logger.warning('rhsm.log after waiting %ss for a mapping:\n%s', timeout, get_rhsm_log())
         raise
     hypervisor_name = None
     # Always check the last json section to get the hypervisorId
