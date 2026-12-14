@@ -69,7 +69,7 @@ def module_ks_content(module_target_sat, module_sca_manifest_org):
         .read()
     )
     content_source = sat.get_default_smart_proxy()
-    return Box(
+    yield Box(
         org=org,
         lce=lce,
         cv=cv,
@@ -80,6 +80,21 @@ def module_ks_content(module_target_sat, module_sca_manifest_org):
         arch=arch,
         content_source=content_source,
     )
+    # Teardown: the kickstart repository is a Red Hat repository and is removed
+    # together with the organization by the module_sca_manifest_org teardown.
+    for version in cv.read().version:
+        try:
+            version.delete()
+        except HTTPError:
+            logger.exception('Failed to delete content view version in teardown')
+    try:
+        cv.delete()
+    except HTTPError:
+        logger.exception('Failed to delete content view in teardown')
+    try:
+        lce.delete()
+    except HTTPError:
+        logger.exception('Failed to delete lifecycle environment in teardown')
 
 
 @pytest.fixture(scope='class')

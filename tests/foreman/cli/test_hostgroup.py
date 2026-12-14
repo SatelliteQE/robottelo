@@ -506,11 +506,18 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
 
     # The children must still inherit content settings rather than hold explicit values.
     # The API returns null for a child's own content fields when they are inherited.
-    for child in (child_create, child_update):
-        child_api = sat.api.HostGroup(id=child['id']).read()
-        assert child_api.content_view is None
-        assert child_api.lifecycle_environment is None
-        assert child_api.content_source is None
-        child_json = sat.api.HostGroup(id=child['id']).read_json()
-        child_ksrepo = sat.api.Repository(id=child_json['kickstart_repository_id']).read()
-        assert child_ksrepo.name == content.ksrepo.name
+    child_create_api = sat.api.HostGroup(id=child_create['id']).read()
+    assert child_create_api.content_view is None
+    assert child_create_api.lifecycle_environment is None
+    assert child_create_api.content_source is None
+    child_create_json = sat.api.HostGroup(id=child_create['id']).read_json()
+    child_create_ksrepo = sat.api.Repository(id=child_create_json['kickstart_repository_id']).read()
+    assert child_create_ksrepo.name == content.ksrepo.name
+
+    child_update_api = sat.api.HostGroup(id=child_update['id']).read()
+    assert child_update_api.content_view is None
+    assert child_update_api.lifecycle_environment is None
+    assert child_update_api.content_source is None
+    child_update_json = sat.api.HostGroup(id=child_update['id']).read_json()
+    child_update_ksrepo = sat.api.Repository(id=child_update_json['kickstart_repository_id']).read()
+    assert child_update_ksrepo.name == content.ksrepo.name
