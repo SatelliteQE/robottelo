@@ -596,6 +596,11 @@ def deploy_configure_by_script(
     """
     script_filename = "/tmp/deploy_script.sh"
     script_content = script_content.replace('&amp;', '&').replace('&gt;', '>').replace('&lt;', '<')
+    logger.warning(
+        'deploy script auth: rhsm_username=%s rhsm_encrypted_password=%s',
+        'rhsm_username=' in script_content,
+        'rhsm_encrypted_password=' in script_content,
+    )
     virtwho_cleanup()
     _setup_virtwho_guest(hypervisor_type, org, activation_key, target_sat)
     with open(script_filename, 'w') as fp:
