@@ -218,7 +218,7 @@ class TestAzureRMHostProvisioningTestCase:
         Provisions the host on AzureRM using Finish template
         Later in tests this host will be used to perform assertions
         """
-
+        sat_azure.provisioning_ssh_jump_host()
         with sat_azure.skip_yum_update_during_provisioning(template='Kickstart default finish'):
             host = sat_azure.api.Host(
                 architecture=sat_azure_default_architecture,
@@ -365,7 +365,7 @@ class TestAzureRMUserDataProvisioning:
         Provisions the host on AzureRM using Userdata template
         Later in tests this host will be used to perform assertions
         """
-
+        sat_azure.provisioning_ssh_jump_host()
         with sat_azure.skip_yum_update_during_provisioning(template='Kickstart default finish'):
             host = sat_azure.api.Host(
                 architecture=sat_azure_default_architecture,
@@ -514,7 +514,7 @@ class TestAzureRMCustomImageFinishTemplateProvisioning:
         Provisions the host on AzureRM using Finish template
         Later in tests this host will be used to perform assertions
         """
-
+        sat_azure.provisioning_ssh_jump_host()
         with sat_azure.skip_yum_update_during_provisioning(template='Kickstart default finish'):
             host = sat_azure.api.Host(
                 architecture=sat_azure_default_architecture,
