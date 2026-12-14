@@ -1,7 +1,10 @@
 # Hostgroup Fixtures
+from box import Box
+from packaging.version import Version
 import pytest
 from requests.exceptions import HTTPError
 
+from robottelo import constants
 from robottelo.logging import logger
 
 
@@ -15,6 +18,68 @@ def module_hostgroup_with_org_loc(module_target_sat, module_org, module_location
     return module_target_sat.api.HostGroup(
         organization=[module_org], location=[module_location]
     ).create()
+
+
+@pytest.fixture(scope='module')
+def module_ks_content(module_target_sat, module_sca_manifest_org):
+    """Set up kickstart content for nested host group inheritance tests (SAT-54090).
+
+    Enables and syncs a RHEL BaseOS kickstart repository, builds a content view that
+    contains it, publishes and promotes that content view into a new lifecycle
+    environment, and resolves the matching operating system, architecture and the
+    default (Pulpcore) content source smart proxy.
+
+    :return: Box with ``org``, ``lce``, ``cv``, ``cvenv_id``, ``ksrepo``, ``os``,
+        ``os_title``, ``arch`` and ``content_source``.
+    """
+    sat = module_target_sat
+    org = module_sca_manifest_org
+    ks = constants.REPOS['kickstart']['rhel9_bos']
+    # Enable and sync the RHEL BaseOS kickstart repository
+    repo_id = sat.api_factory.enable_rhrepo_and_fetchid(
+        basearch=constants.DEFAULT_ARCHITECTURE,
+        org_id=org.id,
+        product=ks['product'],
+        repo=ks['name'],
+        reposet=ks['reposet'],
+        releasever=ks['version'],
+    )
+    ksrepo = sat.api.Repository(id=repo_id).read()
+    ksrepo.sync(timeout=2500)
+    # Content view containing the kickstart repository
+    cv = sat.api.ContentView(organization=org, repository=[ksrepo]).create()
+    cv.publish()
+    cv = cv.read()
+    # Lifecycle environment the content view is promoted into
+    lce = sat.api.LifecycleEnvironment(organization=org).create()
+    cv.version[-1].read().promote(data={'environment_ids': lce.id, 'force': False})
+    cvenv_id = sat.api_factory.get_cvenv_id(cv, lce)
+    # Operating system and architecture compatible with the kickstart repository
+    rhel_xy = Version(ks['version'])
+    arch = (
+        sat.api.Architecture()
+        .search(query={'search': f'name={constants.DEFAULT_ARCHITECTURE}'})[0]
+        .read()
+    )
+    os = (
+        sat.api.OperatingSystem()
+        .search(
+            query={'search': f'family=Redhat and major={rhel_xy.major} and minor={rhel_xy.minor}'}
+        )[0]
+        .read()
+    )
+    content_source = sat.get_default_smart_proxy()
+    return Box(
+        org=org,
+        lce=lce,
+        cv=cv,
+        cvenv_id=cvenv_id,
+        ksrepo=ksrepo,
+        os=os,
+        os_title=os.title,
+        arch=arch,
+        content_source=content_source,
+    )
 
 
 @pytest.fixture(scope='class')
