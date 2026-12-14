@@ -13,8 +13,6 @@
 """
 
 from datetime import UTC, datetime, timedelta
-import os
-import tempfile
 
 import pytest
 from selenium.common.exceptions import NoSuchElementException
@@ -25,10 +23,10 @@ from robottelo.constants import DEFAULT_LOC, OPENSSH_RECOMMENDATION
 from robottelo.enums import NetworkType
 from robottelo.utils.datafactory import gen_string
 from robottelo.utils.io import get_report_data
+from tests.foreman.api.test_rhcloud_inventory import common_assertion
 from tests.foreman.ui.test_rhcloud_insights import (
     create_insights_vulnerability as create_insights_recommendation,
 )
-from tests.foreman.ui.test_rhcloud_inventory import common_assertion
 
 
 def create_rbac_user(
@@ -204,6 +202,7 @@ def test_iop_rhcloud_inventory_e2e(
     module_target_sat_insights,
     rhcloud_manifest_org,
     rhel_insights_vm,
+    tmp_path,
 ):
     """Generate inventory report and verify its basic properties. Since this is an on-prem scenario,
     set subscription_connection_enabled to false.
@@ -257,25 +256,14 @@ def test_iop_rhcloud_inventory_e2e(
             silent_failure=True,
             handle_exception=True,
         )
-        remote_report_path = (
-            f'/var/lib/foreman/red_hat_inventory/generated_reports/report_for_{org.id}.tar.xz'
-        )
-
-        # Verify file exists on Satellite
-        result = satellite.execute(f'test -f {remote_report_path}')
-        assert result.status == 0, f"Report file not found at {remote_report_path}"
-
-        # Copy report from Satellite to local temp location
-        temp_dir = tempfile.mkdtemp()
-        local_report_name = f'report_for_{org.id}.tar.xz'
-        report_path = os.path.join(temp_dir, local_report_name)
-
-        # Download the file from satellite
-        satellite.get(remote_path=remote_report_path, local_path=report_path)
+        # Download through the API regardless of where Satellite stores the report.
+        report_path = tmp_path / f'report_for_{org.id}.tar.xz'
+        satellite.api.Organization(id=org.id).rh_cloud_download_report(destination=report_path)
         inventory_data = session.iopcloudinventory.read(org.name)
+        assert inventory_data['task_status'] == 'Completed'
 
     # Verify that the generated archive is valid
-    common_assertion(report_path, inventory_data, org, satellite, False)
+    common_assertion(report_path)
 
     # Get report data for assertion
     host_json_data = get_report_data(report_path)['hosts'][0]

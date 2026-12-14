@@ -12,6 +12,8 @@
 
 """
 
+from urllib.parse import urlsplit
+
 from fauxfactory import gen_string, gen_url
 import pytest
 from requests import HTTPError
@@ -106,8 +108,11 @@ def test_positive_delete(target_sat):
 
     :BZ: 1398695
     """
+    proxy_url = target_sat.nailgun_smart_proxy.url
+    proxy_port = urlsplit(proxy_url).port
+    assert proxy_port is not None, f'Smart Proxy URL must specify a port: {proxy_url}'
     new_port = target_sat.available_capsule_port
-    with target_sat.default_url_on_new_port(9090, new_port) as url:
+    with target_sat.default_url_on_new_port(proxy_port, new_port) as url:
         proxy = target_sat.api.SmartProxy(url=url).create()
         proxy.delete()
     with pytest.raises(HTTPError):
@@ -124,13 +129,17 @@ def test_positive_update_url(request, target_sat):
     """
     # Create fake capsule with name
     name = gen_string('alpha')
+    proxy_url = target_sat.nailgun_smart_proxy.url
+    proxy_port = urlsplit(proxy_url).port
+    assert proxy_port is not None, f'Smart Proxy URL must specify a port: {proxy_url}'
     port = target_sat.available_capsule_port
-    with target_sat.default_url_on_new_port(9090, port) as url:
+    with target_sat.default_url_on_new_port(proxy_port, port) as url:
         proxy = target_sat.api.SmartProxy(url=url, name=name).create()
+        request.addfinalizer(proxy.delete)
         assert proxy.name == name
     # Open another tunnel to update url
     new_port = target_sat.available_capsule_port
-    with target_sat.default_url_on_new_port(9090, new_port) as url:
+    with target_sat.default_url_on_new_port(proxy_port, new_port) as url:
         proxy.url = url
         proxy = proxy.update(['url'])
         assert proxy.url == url

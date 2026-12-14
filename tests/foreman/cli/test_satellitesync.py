@@ -270,7 +270,7 @@ def module_import_sat(module_target_sat, satellite_factory):
     An air-gapped import Satellite has subscription_connection_enabled set to No.
     """
     if settings.iss.separate_import_sat:
-        sat = satellite_factory(deploy_flavor=settings.flavors.upgrade)
+        sat = satellite_factory(**settings.flavors.upgrade)
         sat.enable_satellite_ipv6_http_proxy()
         sat.cli.Settings.set({'name': 'subscription_connection_enabled', 'value': 'No'})
         yield sat
@@ -2033,9 +2033,9 @@ class TestExportImport:
         :expectedresults:
             1. Imported library should have the ansible collection present in the imported product.
 
-        :BlockedBy: SAT-23051
+        :BlockedBy: SAT-53990
 
-        :Verifies: SAT-23051
+        :Verifies: SAT-23051, SAT-53990
         """
         # setup ansible_collection product and repo
         export_product = target_sat.cli_factory.make_product({'organization-id': function_org.id})

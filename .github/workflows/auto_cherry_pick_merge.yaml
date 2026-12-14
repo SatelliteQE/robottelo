@@ -50,7 +50,7 @@ jobs:
 
       - name: Fetch the PRT status
         id: outcome
-        uses: omkarkhatavkar/wait-for-status-checks@main
+        uses: omkarkhatavkar/wait-for-status-checks@66339b2e5eac3b2e7d7d3e82a9b208d209eefefc # main
         with:
           ref: ${{ github.head_ref }}
           context: 'Robottelo-Runner'
