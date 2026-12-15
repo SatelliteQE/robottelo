@@ -13,6 +13,7 @@
 
 import os
 import re
+import shlex
 import tempfile
 
 from packaging.version import Version
@@ -74,7 +75,7 @@ def collected_locale_dirs(module_target_sat):
     """
     container_collect_dir = tempfile.TemporaryDirectory().name
     collection_files = ' '.join(
-        os.path.join(dir_, '{*/*.po,*.pot} ') for dir_ in CONTAINER_LOCALE_DIRS
+        os.path.join(dir_, '{*/*.po,*.pot}') for dir_ in CONTAINER_LOCALE_DIRS
     )
     collect_files = (
         f'mkdir -p {container_collect_dir} && '
@@ -134,11 +135,13 @@ def test_positive_check_missing_translations(
     # Step 2 & 3: Check each .po file for untranslated messages
     untranslated_report = {}
     for po_file in po_files:
-        stats = module_target_sat.execute(f'msgfmt -v --statistics -o /dev/null {po_file}')
+        stats = module_target_sat.execute(
+            f'msgfmt -v --statistics -o /dev/null {shlex.quote(po_file)}'
+        )
         assert stats.status == 0, f'Failed to analyze file {po_file}: {stats.stderr}'
         if 'untranslated' in stats.stderr:
             details = module_target_sat.execute(
-                f'msgattrib --untranslated --indent --no-wrap {po_file}'
+                f'msgattrib --untranslated --indent --no-wrap {shlex.quote(po_file)}'
             )
             untranslated_report[po_file] = {
                 'statistics': stats.stderr.strip(),
@@ -161,7 +164,9 @@ def test_positive_check_missing_translations(
 
         related_pos = [po for po in po_files if po.startswith(locale_dir) and pot_name in po]
         for po_file in related_pos:
-            cmp_result = module_target_sat.execute(f'msgcmp {po_file} {pot_file}')
+            cmp_result = module_target_sat.execute(
+                f'msgcmp {shlex.quote(po_file)} {shlex.quote(pot_file)}'
+            )
             not_defined = []
             for line in cmp_result.stderr.splitlines():
                 if f'not defined in {po_file}' in line:
@@ -170,7 +175,7 @@ def test_positive_check_missing_translations(
                     pot_line = ''
                     if line_number:
                         get_line_result = module_target_sat.execute(
-                            f"sed -n '{line_number - 1}p' {pot_file}"
+                            f"sed -n '{line_number - 1}p' {shlex.quote(pot_file)}"
                         )
                         pot_line = get_line_result.stdout.strip()
                     not_defined.append((pot_line, line.strip()))
