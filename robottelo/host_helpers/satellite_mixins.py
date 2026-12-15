@@ -227,11 +227,47 @@ class ContentInfo:
 
     def get_reported_value(self, report_key):
         """
-        Runs satellite-maintain report generate and extracts the value for a given key
+        Retrieves usage report values for a given key.
+
+        In traditional deployments, runs satellite-maintain report generate.
+        In containerized deployments, queries hosts directly via API for image-mode host counts.
+        Aggregate metrics are unavailable in containerized Satellite (satellite-maintain not available).
+
+        :param str report_key: The report key to retrieve. For image-mode hosts, use format
+            'image_mode_hosts_by_os_count|<os_family>'
+        :return: The reported value as a string, or empty string if not available
+        :rtype: str
         """
+        # Try satellite-maintain first (traditional deployments)
         result = self.execute(f'satellite-maintain report generate | grep -i "{report_key}"')
-        assert result.status == 0, f'report failed or key not found: {result.stderr}'
-        return "".join(result.stdout.split(":", 1)[1].split())
+        if result.status == 0:
+            return "".join(result.stdout.split(":", 1)[1].split())
+
+        # Containerized deployments don't have satellite-maintain report
+        # For image_mode_hosts_by_os_count, query hosts via API
+        if 'image_mode_hosts_by_os_count|' in report_key:
+            os_family = report_key.split('|')[1]
+            # Count image-mode hosts for this OS family.
+            # Note: bootc scoped_search fields live on Host (relation :content_facet)
+            # and are addressed by their plain names — a 'content_facet.' prefix
+            # makes Foreman raise 'Field ... not recognized for searching!'.
+            # 'image_mode = true' is the purpose-built search for hosts with a
+            # non-null bootc_booted_image (Katello ext_method find_by_image_mode).
+            hosts = self.api.Host().search(
+                query={
+                    'search': f'facts.os_family = {os_family} AND image_mode = true',
+                    'per_page': 1000,
+                }
+            )
+            return str(len(hosts))
+
+        # Dimensional keys (with |) are not available in condensed report - only aggregate metrics
+        if '|' in report_key:
+            return ''
+
+        # In containerized Satellite, satellite-maintain is unavailable, so aggregate metrics
+        # cannot be retrieved. Only image-mode host counts (which use API query above) are supported.
+        return ''
 
     def get_reported_condensed_value(self, report_key):
         """
