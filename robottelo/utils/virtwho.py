@@ -261,10 +261,8 @@ def check_message_in_rhsm_log(message):
 def _get_hypervisor_mapping(hypervisor_type):
     """Analysing rhsm.log and get to know: what is the hypervisor_name
     for the specific guest.
-    :param str logs: the output of rhsm.log.
     :param str hypervisor_type: esx, libvirt, rhevm, xen, libvirt, kubevirt, ahv
-    :raises: VirtWhoError: If hypervisor_name is None.
-    :return: hypervisor_name and guest_name
+    :return: hypervisor_name
     """
     # Increase timeout for hypervisors like Nutanix Prism Central which can be slower
     timeout = 60 if hypervisor_type == 'ahv' else 20
