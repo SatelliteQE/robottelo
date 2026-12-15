@@ -33,7 +33,6 @@ from robottelo.constants import (
 )
 from robottelo.exceptions import CLIFactoryError, CLIReturnCodeError
 from robottelo.hosts import ContentHost
-from robottelo.utils.issue_handlers import is_open
 
 
 @pytest.fixture(scope='module')
@@ -1147,16 +1146,14 @@ def test_positive_clone_report_template(module_target_sat):
     cloned_template = module_target_sat.cli.ReportTemplate.info({'name': clone_name})
     assert cloned_template['name'] == clone_name
     assert cloned_template['cloned-from-id'] == template['id']
-    if is_open('SAT-47454'):
-        module_target_sat.cli.ReportTemplate.update(
-            {'id': cloned_template['id'], 'locked': 'false'}
-        )
-        assert (
-            module_target_sat.cli.ReportTemplate.info({'name': cloned_template['name']}).get(
-                'locked'
-            )
-            == 'no'
-        )
+    # Workaround for bug SAT-42163. Fixed in Sat. 6.20+.
+    # Scoping for 6.19.z is still pending, therefore no open Jira issue exists.
+    module_target_sat.cli.ReportTemplate.update({'id': cloned_template['id'], 'locked': 'false'})
+    assert (
+        module_target_sat.cli.ReportTemplate.info({'name': cloned_template['name']}).get('locked')
+        == 'no'
+    )
+
     module_target_sat.cli.ReportTemplate.delete({'name': clone_name})
     with pytest.raises(CLIReturnCodeError):
         module_target_sat.cli.ReportTemplate.info({'name': clone_name})
