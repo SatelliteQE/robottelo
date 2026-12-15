@@ -21,7 +21,7 @@ pytest-order==1.5.0
 pytest-services==2.3.0
 pytest-mock==3.17.0
 pytest-reportlog==1.0.0
-pytest-xdist==3.6.1
+pytest-xdist==3.9.0
 pytest-fixturecollection==0.1.2
 PyYAML==6.0.4
 requests==2.33.1
