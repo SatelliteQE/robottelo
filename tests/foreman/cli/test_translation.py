@@ -30,12 +30,15 @@ CONTAINER_LOCALE_DIRS = (
 
 
 @pytest.fixture(scope='module', autouse=True)
-def setup_tools(module_target_sat):
+def setup_tools(module_target_sat, translations_are_supported):
     """Ensure the gettext package (msgfmt, msgattrib, msgcmp) is available on the Satellite.
 
     If gettext is missing, install it from a repository (gpgcheck disabled) passed on the
     command line, so no persistent repo configuration is left behind.
     """
+    if not translations_are_supported:
+        return
+
     if module_target_sat.execute('rpm -q gettext').status == 0:
         return
 
@@ -67,26 +70,35 @@ def supported_language(request):
 
 
 @pytest.fixture(scope='module')
-def collected_locale_dirs(module_target_sat):
+def collected_locale_dirs(module_target_sat, translations_are_supported):
     """Collect .po/.pot translation files from the foreman container onto the Satellite host.
 
     Returns the list of locale directories to search: the host-native ones plus the
-    directories where the container's translation files were extracted.
+    directories where the container's translation files were extracted. The remote
+    extraction directory is removed during teardown.
     """
-    container_collect_dir = tempfile.TemporaryDirectory().name
-    collection_files = ' '.join(
-        os.path.join(dir_, '{*/*.po,*.pot}') for dir_ in CONTAINER_LOCALE_DIRS
-    )
-    collect_files = (
-        f'mkdir -p {container_collect_dir} && '
-        f'cd {container_collect_dir} && '
-        f'podman exec foreman bash -c "tar -czf - {collection_files}" | tar -xzvf -'
-    )
-    result = module_target_sat.execute(collect_files)
-    assert result.status == 0, (
-        f'Failed to collect translation files from foreman container: {result.stderr}'
-    )
-    return list(LOCALE_DIRS) + [f'{container_collect_dir}{dir_}' for dir_ in CONTAINER_LOCALE_DIRS]
+    if not translations_are_supported:
+        yield []
+        return
+
+    with tempfile.TemporaryDirectory() as container_collect_dir:
+        collection_files = ' '.join(
+            os.path.join(dir_, '{*/*.po,*.pot}') for dir_ in CONTAINER_LOCALE_DIRS
+        )
+        collect_files = (
+            'set -o pipefail && '
+            f'mkdir -p {container_collect_dir} && '
+            f'cd {container_collect_dir} && '
+            f'podman exec foreman bash -c "tar -czf - {collection_files}" | tar -xzvf -'
+        )
+        result = module_target_sat.execute(collect_files)
+        assert result.status == 0, (
+            f'Failed to collect translation files from foreman container: {result.stderr}'
+        )
+        yield list(LOCALE_DIRS) + [
+            f'{container_collect_dir}{dir_}' for dir_ in CONTAINER_LOCALE_DIRS
+        ]
+        module_target_sat.execute(f'rm -rf {container_collect_dir}')
 
 
 @pytest.mark.foremanctl
