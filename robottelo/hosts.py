@@ -1829,6 +1829,30 @@ class Capsule(ContentHost, CapsuleMixins):
             else self.product_rpm_name
         )
 
+    def install_rpm_from_repo(self, rpm, repo, raise_exception=False):
+        """Install one or more RPM packages from one or more repositories.
+
+        The repositories are passed to dnf on the command line (gpgcheck disabled), so no
+        persistent repo configuration is left behind on the host. All packages are installed
+        in a single ``dnf install`` transaction.
+
+        :param rpm: a package name, or a list of package names, to install.
+        :param repo: a repository URL, or a list of repository URLs, to install from.
+        :param raise_exception: if True, assert the install command succeeded; if False,
+            return the command result without asserting.
+        :return: the result of the ``dnf install`` command.
+        """
+        rpms = [rpm] if isinstance(rpm, str) else rpm
+        repos = [repo] if isinstance(repo, str) else repo
+        repo_args = []
+        for repo_url in repos:
+            repo_id = gen_alpha()
+            repo_args.append(f'--repofrompath={repo_id},{repo_url} --repo={repo_id}')
+        result = self.execute(f'dnf install -y --nogpgcheck {" ".join(repo_args)} {" ".join(rpms)}')
+        if raise_exception:
+            assert result.status == 0, f'Failed to install {rpms}: {result.stderr}'
+        return result
+
     @property
     def nailgun_capsule(self):
         # Containerized installs expose a dedicated content (pulp) capsule named
