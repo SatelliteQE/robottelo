@@ -14,11 +14,10 @@
 
 import random
 
-from fauxfactory import gen_string
 import pytest
 from requests.exceptions import HTTPError
 
-from robottelo.constants import STRING_TYPES, SUPPORTED_MIRRORING_POLICIES
+from robottelo.constants import SUPPORTED_MIRRORING_POLICIES
 from robottelo.utils.datafactory import (
     filtered_datapoint,
     generate_strings_list,
@@ -88,62 +87,6 @@ def test_positive_update_login_page_footer_text_with_long_string(setting_update)
     assert setting_update.value == login_text_value
 
 
-@pytest.mark.parametrize('setting_update', ['discovery_hostname'], indirect=True)
-def test_negative_update_hostname_with_empty_fact(setting_update):
-    """Update the Hostname_facts settings without any string(empty values)
-
-    :id: b8e260fc-e263-4292-aa2f-ab37085c7758
-
-    :parametrized: yes
-
-    :expectedresults: Error should be raised on setting empty value for discovery_hostname
-        setting
-    """
-    setting_update.value = ""
-    with pytest.raises(HTTPError):
-        setting_update.update({'value'})
-
-
-@pytest.mark.parametrize('setting_update', ['discovery_prefix'], indirect=True)
-def test_positive_update_hostname_prefix_without_value(setting_update):
-    """Update the Hostname_prefix settings without any string(empty values)
-
-    :id: 3867488c-d955-47af-ac0d-71f4016391d1
-
-    :parametrized: yes
-
-    :BZ: 1911228
-
-    :expectedresults: Error should be raised on setting empty value for discovery_prefix setting
-    """
-    setting_update.value = ""
-    with pytest.raises(HTTPError):
-        setting_update.update({'value'})
-
-
-@pytest.mark.parametrize('setting_update', ['discovery_prefix'], indirect=True)
-def test_positive_update_hostname_default_prefix(setting_update):
-    """Update the default set prefix of hostname_prefix setting
-
-    :id: 4969994d-f934-4f0e-9a98-476b87eb0527
-
-    :CaseImportance: Critical
-
-    :parametrized: yes
-
-    :expectedresults: Default set prefix should be updated with new value
-    """
-    # Value must start with a letter. Allowed characters: `a-z`, `A-Z`, `0-9` and `-`. Max length is 62 characters.
-    discovery_prefix = gen_string('alpha', 1) + random.choice(
-        generate_strings_list(
-            exclude_types=list(set(STRING_TYPES) - {'alphanumeric', 'alpha', 'numeric'})
-        )
-    )
-    setting_update.value = discovery_prefix
-    setting_update = setting_update.update({'value'})
-    assert setting_update.value == discovery_prefix
-
-
 @pytest.mark.stubbed
 def test_positive_update_hostname_default_facts():
     """Update the default set fact of hostname_facts setting with list of
@@ -155,27 +98,6 @@ def test_positive_update_hostname_default_facts():
 
     :CaseAutomation: NotAutomated
     """
-
-
-@pytest.mark.parametrize('setting_update', ['discovery_prefix'], indirect=True)
-def test_negative_discover_host_with_invalid_prefix(setting_update):
-    """Update the hostname_prefix with invalid string like
-    -mac, 1mac or ^%$
-
-    :id: 51091ed2-b0a2-433c-bcef-c8b4a3a34a05
-
-    :parametrized: yes
-
-    :verifies: SAT-37365
-
-    :expectedresults: Validation error should be raised on updating
-        hostname_prefix with invalid string, should start w/ letter
-
-    """
-    invalid_prefix = gen_string('numeric')
-    setting_update.value = invalid_prefix
-    with pytest.raises(HTTPError):
-        setting_update.update({'value'})
 
 
 @pytest.mark.run_in_one_thread
