@@ -18,10 +18,6 @@ import pytest
 import requests
 
 from robottelo.config import settings
-from robottelo.constants import (
-    FOREMAN_TEMPLATE_IMPORT_URL,
-    FOREMAN_TEMPLATE_TEST_TEMPLATE,
-)
 
 pytestmark = pytest.mark.foreman_installer
 
@@ -47,7 +43,7 @@ class TestTemplateSyncTestCase:
 
         """
         # Check all Downloadable templates exists
-        if requests.get(FOREMAN_TEMPLATE_IMPORT_URL).status_code != 200:
+        if requests.get(settings.FOREMAN_TEMPLATE.IMPORT_URL).status_code != 200:
             pytest.fail('The foreman templates git url is not accessible')
 
         # Download the Test Template in test running folder
@@ -57,7 +53,7 @@ class TestTemplateSyncTestCase:
             else ""
         )
         module_target_sat.execute(
-            f'[ -f example_template.erb ] || wget {proxy_options} {FOREMAN_TEMPLATE_TEST_TEMPLATE}'
+            f'[ -f example_template.erb ] || wget {proxy_options} {settings.FOREMAN_TEMPLATE.TEST_TEMPLATE}'
         )
 
     def test_positive_import_force_locked_template(

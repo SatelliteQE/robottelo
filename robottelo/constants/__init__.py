@@ -2142,22 +2142,6 @@ SATELLITE_MAINTAIN_YML = "/etc/foreman-maintain/foreman_maintain.yml"
 FOREMAN_SETTINGS_YML = '/etc/foreman/settings.yaml'
 PODMAN_AUTHFILE_PATH = '/etc/foreman/registry-auth.json'
 
-FOREMAN_TEMPLATE_IMPORT_URL = 'https://github.com/SatelliteQE/foreman_templates.git'
-FOREMAN_TEMPLATES_IMPORT_COUNT = {
-    'PUPPET_ENABLED': 18,
-    'PUPPET_DISABLED': 17,
-}
-FOREMAN_TEMPLATES_NOT_IMPORTED_COUNT = {
-    'PUPPET_ENABLED': 8,
-    'PUPPET_DISABLED': 9,
-}
-FOREMAN_TEMPLATE_IMPORT_API_URL = 'https://api.github.com/repos/SatelliteQE/foreman_templates'
-
-FOREMAN_TEMPLATE_TEST_TEMPLATE = (
-    'https://raw.githubusercontent.com/SatelliteQE/foreman_templates/example/example_template.erb'
-)
-
-FOREMAN_TEMPLATE_ROOT_DIR = '/usr/share/foreman_templates'
 FOREMAN_CONFIG_SETTINGS_YAML = '/usr/share/foreman/config/settings.yaml'
 SETTINGS_YAML_SECRET = 'foreman-settings-yaml'
 

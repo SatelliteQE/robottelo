@@ -3,7 +3,6 @@ import pytest
 import requests
 
 from robottelo.config import settings
-from robottelo.constants import FOREMAN_TEMPLATE_ROOT_DIR
 from robottelo.logging import logger
 
 
@@ -17,7 +16,7 @@ def create_import_export_local_dir(target_sat):
     Finally, Removes a local directory after test is completed as a teardown part.
     """
     dir_name = gen_string('alpha')
-    root_dir = FOREMAN_TEMPLATE_ROOT_DIR
+    root_dir = settings.FOREMAN_TEMPLATE.ROOT_DIR
     dir_path = f'{root_dir}/{dir_name}'
     # Creating the directory and set the write context
     result = target_sat.execute(
