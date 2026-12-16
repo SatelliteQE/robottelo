@@ -379,17 +379,6 @@ VALIDATORS = dict(
             must_exist=True,
         ),
     ],
-    rhsso=[
-        Validator(
-            'rhsso.host_name',
-            'rhsso.host_url',
-            'rhsso.rhsso_user',
-            'rhsso.rhsso_password',
-            'rhsso.realm',
-            'rhsso.totp_secret',
-            must_exist=True,
-        ),
-    ],
     rhbk=[
         Validator(
             'rhbk.host_name',
