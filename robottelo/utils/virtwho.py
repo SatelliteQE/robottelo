@@ -8,13 +8,14 @@ import uuid
 from fauxfactory import gen_integer, gen_string, gen_url
 from nailgun import entities
 import requests
-from wait_for import wait_for
+from wait_for import TimedOutError, wait_for
 
 from robottelo import ssh
 from robottelo.cli.host import Host
 from robottelo.config import settings
 from robottelo.constants import REPOS
 from robottelo.hosts import ContentHost
+from robottelo.logging import logger
 
 ETC_VIRTWHO_CONFIG = "/etc/virt-who.conf"
 
@@ -29,6 +30,43 @@ def _parse_entry(entry):
         return json.loads(entry)
     except json.decoder.JSONDecodeError:
         return None
+
+
+def _parse_hypervisor_mappings(logs):
+    """Return the host-to-guest mapping entries found in an rhsm.log dump.
+
+    virt-who logs the mapping as a JSON blob that opens on the same line as the
+    message. It also logs a sibling summary line ("... including N hypervisors
+    and M guests") that matches the same message text but carries no JSON and is
+    written shortly before the blob, so an entry is only opened once an opening
+    brace is present. Returns [] while no complete entry is available, which lets
+    callers poll on this instead of on the presence of the message text.
+
+    :param str logs: contents of rhsm.log.
+    :return: list of parsed mapping dicts, oldest first.
+    """
+    mappings = []
+    entry = None
+    for line in logs.split('\n'):
+        if not line:
+            continue
+        if (
+            'Host-to-guest mapping being sent to' in line
+            or 'Sending updated Host-to-guest mapping to' in line
+        ):
+            if entry:
+                mappings.append(_parse_entry(entry))
+            json_start = line.find('{')
+            entry = line[json_start:] if json_start != -1 else None
+        elif entry is not None:
+            if line[0].isdigit():
+                mappings.append(_parse_entry(entry))
+                entry = None
+            elif line[0] in ' \t{"[]},':
+                entry += '\n' + line
+    if entry:
+        mappings.append(_parse_entry(entry))
+    return [m for m in mappings if m is not None]
 
 
 def get_system(system_type):
@@ -223,54 +261,27 @@ def check_message_in_rhsm_log(message):
 def _get_hypervisor_mapping(hypervisor_type):
     """Analysing rhsm.log and get to know: what is the hypervisor_name
     for the specific guest.
-    :param str logs: the output of rhsm.log.
     :param str hypervisor_type: esx, libvirt, rhevm, xen, libvirt, kubevirt, ahv
-    :raises: VirtWhoError: If hypervisor_name is None.
-    :return: hypervisor_name and guest_name
+    :return: hypervisor_name
     """
-    # Increased timeout to 60s to handle slower Jenkins/CI environments
-    # where network latency to hypervisor can delay initial virt-who report
-    timeout = 60
+    # Increase timeout for hypervisors like Nutanix Prism Central which can be slower
+    timeout = 60 if hypervisor_type == 'ahv' else 20
 
-    wait_for(
-        lambda: (
-            'Sending updated Host-to-guest mapping to' in get_rhsm_log()
-            or 'Host-to-guest mapping being sent to' in get_rhsm_log()
-        ),
-        timeout=timeout,
-        delay=2,
-    )
-    logs = get_rhsm_log()
-    mapping = list()
-    entry = None
     guest_name, guest_uuid = get_guest_info(hypervisor_type)
-
-    for line in logs.split('\n'):
-        if not line:
-            continue
-        # Check if this line contains the start of a hypervisor mapping JSON
-        if (
-            'Host-to-guest mapping being sent to' in line
-            or 'Sending updated Host-to-guest mapping to' in line
-        ):
-            # Save previous entry if exists
-            if entry:
-                mapping.append(_parse_entry(entry))
-            # Extract JSON starting from the '{' on this line
-            json_start = line.find('{')
-            entry = line[json_start:] if json_start != -1 else None
-        elif entry is not None:
-            # If line starts with a digit (new timestamp), the JSON entry has ended
-            if line[0].isdigit():
-                mapping.append(_parse_entry(entry))
-                entry = None
-            elif line[0] in ' \t{"[]},':
-                entry += '\n' + line
-
-    # Don't forget the last entry if log ended without a new timestamp
-    if entry:
-        mapping.append(_parse_entry(entry))
-    mapping = [_ for _ in mapping if _ is not None]
+    # fail_condition=[] is required: wait_for compares the result against
+    # fail_condition (default False) rather than testing truthiness, and
+    # [] == False is False, so without it an empty result ends the wait.
+    try:
+        mapping = wait_for(
+            lambda: _parse_hypervisor_mappings(get_rhsm_log()),
+            timeout=timeout,
+            delay=2,
+            fail_condition=[],
+        ).out
+    except TimedOutError:
+        logger.warning('rhsm.log after waiting %ss for a mapping:\n%s', timeout, get_rhsm_log())
+        raise
+    hypervisor_name = None
     # Always check the last json section to get the hypervisorId
     for item in mapping[-1]['hypervisors']:
         for guest in item['guestIds']:
@@ -296,36 +307,9 @@ def get_hypervisor_ahv_mapping(hypervisor_type):
         delay=2,
     )
     logs = get_rhsm_log()
-    mapping = list()
-    entry = None
     guest_name, guest_uuid = get_guest_info(hypervisor_type)
-
-    for line in logs.split('\n'):
-        if not line:
-            continue
-        # Check if this line contains the start of a hypervisor mapping JSON
-        if (
-            'Host-to-guest mapping being sent to' in line
-            or 'Sending updated Host-to-guest mapping to' in line
-        ):
-            # Save previous entry if exists
-            if entry:
-                mapping.append(_parse_entry(entry))
-            # Extract JSON starting from the '{' on this line
-            json_start = line.find('{')
-            entry = line[json_start:] if json_start != -1 else None
-        elif entry is not None:
-            # If line starts with a digit (new timestamp), the JSON entry has ended
-            if line[0].isdigit():
-                mapping.append(_parse_entry(entry))
-                entry = None
-            elif line[0] in ' \t{"[]},':
-                entry += '\n' + line
-
-    # Don't forget the last entry if log ended without a new timestamp
-    if entry:
-        mapping.append(_parse_entry(entry))
-    mapping = [_ for _ in mapping if _ is not None]
+    mapping = _parse_hypervisor_mappings(logs)
+    system_uuid = None
     # Always check the last json section to get the host_uuid
     for item in mapping:
         if 'entities' in item:
@@ -372,46 +356,12 @@ def deploy_validation_on_host(hypervisor_type, host):
         )
     guest_name, guest_uuid = get_guest_info(hypervisor_type)
     timeout = 60 if hypervisor_type == 'ahv' else 20
-    wait_for(
-        lambda: (
-            'Sending updated Host-to-guest mapping to'
-            in host.execute('cat /var/log/rhsm/rhsm.log').stdout
-            or 'Host-to-guest mapping being sent to'
-            in host.execute('cat /var/log/rhsm/rhsm.log').stdout
-        ),
+    mapping = wait_for(
+        lambda: _parse_hypervisor_mappings(host.execute('cat /var/log/rhsm/rhsm.log').stdout),
         timeout=timeout,
         delay=2,
-    )
-    logs = host.execute('cat /var/log/rhsm/rhsm.log').stdout.strip()
-    mapping = []
-    entry = None
-
-    for line in logs.split('\n'):
-        if not line:
-            continue
-        # Check if this line contains the start of a hypervisor mapping JSON
-        if (
-            'Host-to-guest mapping being sent to' in line
-            or 'Sending updated Host-to-guest mapping to' in line
-        ):
-            # Save previous entry if exists
-            if entry:
-                mapping.append(_parse_entry(entry))
-            # Extract JSON starting from the '{' on this line
-            json_start = line.find('{')
-            entry = line[json_start:] if json_start != -1 else None
-        elif entry is not None:
-            # If line starts with a digit (new timestamp), the JSON entry has ended
-            if line[0].isdigit():
-                mapping.append(_parse_entry(entry))
-                entry = None
-            elif line[0] in ' \t{"[]},':
-                entry += '\n' + line
-
-    # Don't forget the last entry if log ended without a new timestamp
-    if entry:
-        mapping.append(_parse_entry(entry))
-    mapping = [m for m in mapping if m is not None]
+        fail_condition=[],
+    ).out
     hypervisor_name = None
     for item in mapping[-1]['hypervisors']:
         for guest in item['guestIds']:
@@ -644,6 +594,11 @@ def deploy_configure_by_script(
     """
     script_filename = "/tmp/deploy_script.sh"
     script_content = script_content.replace('&amp;', '&').replace('&gt;', '>').replace('&lt;', '<')
+    logger.warning(
+        'deploy script auth: rhsm_username=%s rhsm_encrypted_password=%s',
+        'rhsm_username=' in script_content,
+        'rhsm_encrypted_password=' in script_content,
+    )
     virtwho_cleanup()
     _setup_virtwho_guest(hypervisor_type, org, activation_key, target_sat)
     with open(script_filename, 'w') as fp:
