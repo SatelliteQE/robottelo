@@ -408,3 +408,100 @@ def test_positive_non_admin_viewer_role_read(
             session.hostgroup.search(module_hostgroup_with_org_loc.name)[0]['Name']
             == module_hostgroup_with_org_loc.name
         )
+
+
+def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
+    test_name, module_target_sat, module_location, module_ks_content
+):
+    """A nested host group that inherits its content view, lifecycle environment and
+    content source from its parent can be assigned a matching kickstart repository via
+    the web UI.
+
+    :id: 9a61abf9-4d6b-4ce1-9020-11fadd81eb9c
+
+    :steps:
+
+        1. Create a parent host group with explicit content source, content view,
+           lifecycle environment, architecture, operating system and kickstart
+           repository.
+        2. In the UI, create a child host group under the parent leaving content view,
+           lifecycle environment and content source inherited.
+        3. Edit the child, on the Operating System tab explicitly select the same
+           matching kickstart repository and save.
+        4. Reopen the child and confirm the kickstart repository persisted while the
+           content view environment is still shown as inherited from the parent, and
+           confirm via the API that the child's own content settings remain unset.
+
+    :expectedresults: The child host group saves successfully with the explicit
+        kickstart repository while its content settings stay inherited from the parent.
+
+    :Verifies: SAT-54090
+
+    :customerscenario: true
+    """
+    content = module_ks_content
+    sat = module_target_sat
+    org = content.org
+    parent_name = gen_string('alpha')
+    child_name = gen_string('alpha')
+    cve = f'{content.lce.name}/{content.cv.name}'
+    # Parent host group with all content settings explicitly configured
+    sat.api.HostGroup(
+        name=parent_name,
+        organization=[org],
+        location=[module_location],
+        content_source=content.content_source,
+        # 6.20+: content view environments are a single entity — reuse the id
+        # precomputed by the module_ks_content fixture. For 6.19.z and below,
+        # use content_view / lifecycle_environment as separate entities instead.
+        content_view_environment_id=content.cvenv_id,
+        architecture=content.arch,
+        operatingsystem=content.os,
+        kickstart_repository=content.ksrepo,
+    ).create()
+    with sat.ui_session(test_name) as session:
+        session.organization.select(org_name=org.name)
+        session.location.select(loc_name=module_location.name)
+        # Create a child that inherits content view, LCE and content source
+        session.hostgroup.create(
+            {
+                'host_group.parent_name': parent_name,
+                'host_group.name': child_name,
+            }
+        )
+        child_title = f'{parent_name}/{child_name}'
+        created = session.hostgroup.read(child_title, widget_names='host_group')
+        assert cve in created['host_group']['content_view_environment']
+
+        # Explicitly assign the matching kickstart repository on the child and save.
+        # Note: synced_content lives in the media_content conditional subview of the
+        # operating system tab — a flat 'operating_system.synced_content' key would be
+        # silently skipped by the fill machinery. The dropdown options display
+        # repository labels (underscores), not names.
+        session.hostgroup.update(
+            child_title,
+            {
+                'operating_system.architecture': content.arch.name,
+                'operating_system.operating_system': content.os_title,
+                'operating_system.media_type': 'Synced Content',
+                'operating_system.media_content.synced_content': content.ksrepo.label,
+            },
+        )
+        # Reopen the child: repository persists and content settings remain inherited
+        saved = session.hostgroup.read(child_title)
+        assert saved['operating_system']['media_content']['synced_content'] == content.ksrepo.label
+        assert cve in saved['host_group']['content_view_environment']
+
+    # The child must still inherit its content settings rather than hold explicit values.
+    # Note: read_json() is used for the kickstart repository because nailgun's
+    # Hostgroup.read() drops the kickstart_repository attribute, and the API may
+    # report the repository resolved inside the hostgroup's content view version
+    # (a different id than the library repository) — verify by repository name.
+    child_api = sat.api.HostGroup().search(query={'search': f'name={child_name}'})[0]
+    child_json = child_api.read_json()
+    child_read = child_api.read()
+    assert child_read.content_view is None
+    assert child_read.lifecycle_environment is None
+    assert child_read.content_source is None
+    child_ksrepo = sat.api.Repository(id=child_json['kickstart_repository_id']).read()
+    assert child_ksrepo.name == content.ksrepo.name

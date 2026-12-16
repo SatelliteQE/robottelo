@@ -22,15 +22,14 @@ def module_hostgroup_with_org_loc(module_target_sat, module_org, module_location
 
 @pytest.fixture(scope='module')
 def module_ks_content(module_target_sat, module_sca_manifest_org):
-    """Set up kickstart content for nested host group inheritance tests (SAT-54090).
+    """Set up kickstart content for nested host group inheritance tests.
 
     Enables and syncs a RHEL BaseOS kickstart repository, builds a content view that
     contains it, publishes and promotes that content view into a new lifecycle
     environment, and resolves the matching operating system, architecture and the
     default (Pulpcore) content source smart proxy.
 
-    :return: Box with ``org``, ``lce``, ``cv``, ``cvenv_id``, ``ksrepo``, ``os``,
-        ``os_title``, ``arch`` and ``content_source``.
+    :return: Box with org, lce, cv, cvenv_id, ksrepo, os, os_title, arch and content_source.
     """
     sat = module_target_sat
     org = module_sca_manifest_org
