@@ -149,6 +149,8 @@ def test_positive_create_update_delete_domain(module_target_sat):
     :expectedresults: Domain successfully created, updated and deleted
 
     :CaseImportance: Critical
+
+    :BlockedBy: SAT-55230
     """
     options = valid_create_params()[0]
     location = module_target_sat.cli_factory.make_location()
