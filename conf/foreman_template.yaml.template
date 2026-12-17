@@ -1,0 +1,12 @@
+---
+FOREMAN_TEMPLATE:
+  IMPORT_URL: 'https://github.com/SatelliteQE/foreman_templates.git'
+  IMPORT_COUNT:
+    PUPPET_ENABLED: 18
+    PUPPET_DISABLED: 17
+  NOT_IMPORTED_COUNT:
+    PUPPET_ENABLED: 8
+    PUPPET_DISABLED: 9
+  IMPORT_API_URL: 'https://api.github.com/repos/SatelliteQE/foreman_templates'
+  TEST_TEMPLATE: 'https://raw.githubusercontent.com/SatelliteQE/foreman_templates/example/example_template.erb'
+  ROOT_DIR: '/usr/share/foreman_templates'

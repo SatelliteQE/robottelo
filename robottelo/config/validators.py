@@ -444,6 +444,25 @@ VALIDATORS = dict(
         Validator('shared_function.call_retries', default=2),
         Validator('shared_function.redis_password', default=None),
     ],
+    foreman_template=[
+        Validator(
+            'foreman_template.import_url',
+            default='https://github.com/SatelliteQE/foreman_templates.git',
+        ),
+        Validator(
+            'foreman_template.import_api_url',
+            default='https://api.github.com/repos/SatelliteQE/foreman_templates',
+        ),
+        Validator(
+            'foreman_template.test_template',
+            default='https://raw.githubusercontent.com/SatelliteQE/foreman_templates/example/example_template.erb',
+        ),
+        Validator('foreman_template.root_dir', default='/usr/share/foreman_templates'),
+        Validator('foreman_template.import_count.puppet_enabled', default=18),
+        Validator('foreman_template.import_count.puppet_disabled', default=17),
+        Validator('foreman_template.not_imported_count.puppet_enabled', default=8),
+        Validator('foreman_template.not_imported_count.puppet_disabled', default=9),
+    ],
     upgrade=[
         Validator('upgrade.capsule_ak', must_exist=True),
     ],

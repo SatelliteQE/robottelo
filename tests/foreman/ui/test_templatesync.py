@@ -17,7 +17,6 @@ import pytest
 import requests
 
 from robottelo.config import settings
-from robottelo.constants import FOREMAN_TEMPLATE_IMPORT_URL, FOREMAN_TEMPLATE_ROOT_DIR
 
 pytestmark = pytest.mark.foreman_installer
 
@@ -102,7 +101,7 @@ def test_positive_import_templates(
             'template.filter': import_template,
             'template.lock': 'Lock',
             'template.prefix': f'{prefix_name} ',
-            'template.repo': FOREMAN_TEMPLATE_IMPORT_URL,
+            'template.repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
         }
         if use_proxy:
             proxy_hostname = proxy.url.split('/')[2].split(':')[0]
@@ -113,7 +112,10 @@ def test_positive_import_templates(
             session.organization.select(org_name=templates_org.name)
             session.location.select(loc_name=templates_loc.name)
             import_title = session.sync_template.sync(data)
-            assert import_title == f'Import from {FOREMAN_TEMPLATE_IMPORT_URL} and branch {branch}'
+            assert (
+                import_title
+                == f'Import from {settings.FOREMAN_TEMPLATE.IMPORT_URL} and branch {branch}'
+            )
             imported_template = f'{prefix_name} {import_template}'
             assert session.provisioningtemplate.is_locked(imported_template)
             pt = session.provisioningtemplate.read(imported_template)
@@ -142,7 +144,7 @@ def test_positive_export_templates(session, create_import_export_local_dir, targ
         2. Select fields:
             metadata_export_mode = keep
             filter = Kickstart default PXELinux
-            repo = `FOREMAN_TEMPLATE_ROOT_DIR`
+            repo = `settings.FOREMAN_TEMPLATE.ROOT_DIR`
             dirname = `dir_name`
         3. Submit to Export the template to local directory.
 
@@ -162,11 +164,14 @@ def test_positive_export_templates(session, create_import_export_local_dir, targ
                 'sync_type': 'Export',
                 'template.metadata_export_mode': 'Keep',
                 'template.filter': export_template,
-                'template.repo': FOREMAN_TEMPLATE_ROOT_DIR,
+                'template.repo': settings.FOREMAN_TEMPLATE.ROOT_DIR,
                 'template.dirname': dir_name,
             }
         )
-        assert export_title == f'Export to {FOREMAN_TEMPLATE_ROOT_DIR} as user {session._user}'
+        assert (
+            export_title
+            == f'Export to {settings.FOREMAN_TEMPLATE.ROOT_DIR} as user {session._user}'
+        )
     exported_file = f'{dir_path}/provisioning_templates/PXELinux/kickstart_default_pxelinux.erb'
     result = target_sat.execute(f'find {exported_file} -type f')
     assert result.status == 0
