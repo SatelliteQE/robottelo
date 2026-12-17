@@ -79,8 +79,13 @@ def module_ks_content(module_target_sat, module_sca_manifest_org):
         arch=arch,
         content_source=content_source,
     )
-    # Teardown: the kickstart repository is a Red Hat repository and is removed
-    # together with the organization by the module_sca_manifest_org teardown.
+    # Teardown: remove host groups still bound to the fixture's lifecycle environment
+    # (created by the test under test) so the CV/LCE can be deleted.
+    for hg in sat.api.HostGroup().search(query={'search': f'lifecycle_environment = {lce.name}'}):
+        try:
+            hg.delete()
+        except HTTPError:
+            logger.exception('Failed to delete hostgroup in teardown')
     for version in cv.read().version:
         try:
             version.delete()
