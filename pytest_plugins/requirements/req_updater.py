@@ -1,4 +1,5 @@
 from functools import cached_property
+import shutil
 import subprocess
 import sys
 
@@ -74,15 +75,15 @@ class ReqUpdater:
             == 0
         ):
             _manager = 'pip'
-        elif (
+        elif (uv := shutil.which('uv')) and (
             subprocess.run(
-                [sys.executable, '-m', 'uv', '--version'],
+                [uv, '--version'],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             ).returncode
             == 0
         ):
-            _manager = 'uv pip'
+            _manager = f'{uv} pip'
         else:
             raise UsageError(
                 'The package manager is not identifiable for performing package updates.'

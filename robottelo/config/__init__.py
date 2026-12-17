@@ -184,13 +184,14 @@ def configure_airgun():
                 'password': settings.server.admin_password,
                 'username': settings.server.admin_username,
             },
-            'selenium': {
-                'browser': settings.ui.browser,
+            'playwright': {
+                'browser': getattr(settings.ui, 'webdriver', 'chromium'),
                 'screenshots_path': settings.ui.screenshots_path,
-                'webdriver': settings.ui.webdriver,
-                'webdriver_binary': settings.ui.webdriver_binary,
+                'headless': getattr(settings.ui, 'headless', True),
+                'slow_mo': getattr(settings.ui, 'slow_mo', 0),
+                'record_video': getattr(settings.ui, 'record_video', False),
+                'videos_path': getattr(settings.ui, 'videos_path', 'videos/'),
             },
-            'webkaifuku': {'config': settings.ui.webkaifuku},
         }
     )
 

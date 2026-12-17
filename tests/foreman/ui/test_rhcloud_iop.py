@@ -15,8 +15,8 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from selenium.common.exceptions import NoSuchElementException
 from wait_for import wait_for
+from widgetastic.exceptions import NoSuchElementException
 
 from robottelo.config import settings
 from robottelo.constants import DEFAULT_LOC, OPENSSH_RECOMMENDATION

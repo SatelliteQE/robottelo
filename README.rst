@@ -24,7 +24,8 @@ Robottelo
 automated, suited for use in a continuous integration environment, and `data
 driven`_. There are three types of tests:
 
-* UI tests, which rely on Selenium's `WebDriver`_ through `airgun`_.
+* UI tests, which use `airgun`_ with the configured browser backend
+  (`Playwright`_ for the migration path).
 * CLI tests, which rely on `ssh2-python`_.
 * API tests, which rely on `Requests`_ through `nailgun`_.
 
@@ -60,4 +61,4 @@ ReadTheDocs. It can also be generated locally::
 .. _airgun: https://github.com/SatelliteQE/airgun
 .. _nailgun: https://github.com/SatelliteQE/nailgun
 .. _The Foreman: http://theforeman.org/
-.. _WebDriver: http://docs.seleniumhq.org/projects/webdriver/
+.. _Playwright: https://playwright.dev/

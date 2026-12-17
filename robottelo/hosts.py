@@ -15,7 +15,7 @@ import subprocess
 import sys
 from tempfile import NamedTemporaryFile
 import time
-from urllib.parse import urljoin, urlparse, urlsplit, urlunsplit
+from urllib.parse import urljoin, urlparse, urlunsplit
 
 import apypie
 from box import Box
@@ -74,7 +74,7 @@ from robottelo.host_helpers import (
     ContentHostMixins,
     SatelliteMixins,
 )
-from robottelo.logging import collection_logger, logger
+from robottelo.logging import logger
 from robottelo.utils import insights_diagnostics, insights_readiness, validate_ssh_pub_key
 from robottelo.utils.datafactory import valid_emails_list
 from robottelo.utils.installer import InstallerCommand
@@ -3057,19 +3057,8 @@ class Satellite(Capsule, SatelliteMixins):
             ) as ui_session:
                 yield ui_session
         finally:
-            if settings.ui.record_video:
-                grid_url = urlsplit(settings.ui.grid_url)
-                video_path = f'/videos/{ui_session.ui_session_id}/{ui_session.ui_session_id}.mp4'
-                video_url = urlunsplit((grid_url.scheme, grid_url.hostname, video_path, '', ''))
-                collection_logger.info(
-                    'UI recording for test %s: %s (session ID: %s)',
-                    session_name or '<unnamed>',
-                    video_url,
-                    ui_session.ui_session_id,
-                )
-                if self.record_property is not None:
-                    self.record_property('video_url', video_url)
-                    self.record_property('session_id', ui_session.ui_session_id)
+            if self.record_property is not None:
+                self.record_property('session_id', ui_session.ui_session_id)
 
     @property
     def satellite(self):
