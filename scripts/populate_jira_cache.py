@@ -11,7 +11,7 @@ import click
 
 from robottelo.config import settings
 from robottelo.constants import JIRA_COMMON_FIELDS
-from robottelo.utils.issue_handlers.jira import get_data_jira, jira_cache
+from robottelo.utils.issue_handlers.jira import get_data_jira, jira_cache, needs_fix_versions
 
 blocked_by_regex = re.compile(
     # To match :BlockedBy: SAT-32932
@@ -43,7 +43,7 @@ def populate_jira_cache(tests_dir, fresh):
             issues.extend(issue.strip() for match in blocked_by for issue in match.split(','))
         if verifies:
             issues.extend(issue.strip() for match in verifies for issue in match.split(','))
-        return issues
+        return [issue.upper() for issue in issues]
 
     def scan_test_directory(directory_path):
         """Recursively scan directory for Python files and extract Jira issues."""
@@ -70,7 +70,9 @@ def populate_jira_cache(tests_dir, fresh):
     else:
         # Check which issues are already in cache
         cached_issues = jira_cache.get_many(issues)
-        cached_issues = {k for k, v in cached_issues.items() if v is not None}
+        cached_issues = {
+            k for k, v in cached_issues.items() if v is not None and not needs_fix_versions(k, v)
+        }
 
         new_issues = issues - cached_issues
         if not new_issues:
@@ -79,14 +81,8 @@ def populate_jira_cache(tests_dir, fresh):
 
     click.echo(f"Fetching data for {len(new_issues)} issues...")
     jira_fields_with_sfdc = JIRA_COMMON_FIELDS + [settings.jira.sfdc_counter_field]
-    jira_data = get_data_jira(list(new_issues), jira_fields=jira_fields_with_sfdc)
-
-    # Update cache with new data
-    for issue in jira_data:
-        jira_cache.update(issue['key'], issue)
-
-    jira_cache.save()
-    click.echo(f"Cache updated with {len(jira_data)} issues")
+    get_data_jira(list(new_issues), jira_fields=jira_fields_with_sfdc)
+    click.echo(f"Cache now contains {len(jira_cache.cache)} issues")
 
 
 if __name__ == '__main__':
