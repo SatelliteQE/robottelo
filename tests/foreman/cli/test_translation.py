@@ -82,23 +82,25 @@ def collected_locale_dirs(module_target_sat, translations_are_supported):
         return
 
     with tempfile.TemporaryDirectory() as container_collect_dir:
-        collection_files = ' '.join(
-            os.path.join(dir_, '{*/*.po,*.pot}') for dir_ in CONTAINER_LOCALE_DIRS
-        )
-        collect_files = (
-            'set -o pipefail && '
-            f'mkdir -p {container_collect_dir} && '
-            f'cd {container_collect_dir} && '
-            f'podman exec foreman bash -c "tar -czf - {collection_files}" | tar -xzvf -'
-        )
-        result = module_target_sat.execute(collect_files)
-        assert result.status == 0, (
-            f'Failed to collect translation files from foreman container: {result.stderr}'
-        )
-        yield list(LOCALE_DIRS) + [
-            f'{container_collect_dir}{dir_}' for dir_ in CONTAINER_LOCALE_DIRS
-        ]
-        module_target_sat.execute(f'rm -rf {container_collect_dir}')
+        try:
+            collection_files = ' '.join(
+                os.path.join(dir_, '{*/*.po,*.pot}') for dir_ in CONTAINER_LOCALE_DIRS
+            )
+            collect_files = (
+                'set -o pipefail && '
+                f'mkdir -p {container_collect_dir} && '
+                f'cd {container_collect_dir} && '
+                f'podman exec foreman bash -c "tar -czf - {collection_files}" | tar -xzvf -'
+            )
+            result = module_target_sat.execute(collect_files)
+            assert result.status == 0, (
+                f'Failed to collect translation files from foreman container: {result.stderr}'
+            )
+            yield list(LOCALE_DIRS) + [
+                f'{container_collect_dir}{dir_}' for dir_ in CONTAINER_LOCALE_DIRS
+            ]
+        finally:
+            module_target_sat.execute(f'rm -rf {container_collect_dir}')
 
 
 @pytest.mark.foremanctl
