@@ -1,6 +1,6 @@
-from collections import defaultdict
 import json
 from pathlib import Path
+import re
 import time
 
 from jira import JIRA
@@ -19,9 +19,14 @@ from robottelo.constants import (
 from robottelo.logging import logger
 
 FIELD_EXTRACTORS = {
-    "key": lambda issue: issue.key,
+    "key": lambda issue: issue.key.upper(),
     "status": lambda issue: issue.fields.status.name if issue.fields.status else "",
     "labels": lambda issue: list(issue.fields.labels or []),
+    "fixVersions": lambda issue: [
+        name
+        for version in getattr(issue.fields, "fixVersions", None) or []
+        if isinstance(name := getattr(version, "name", None), str) and name.strip()
+    ],
     "resolution": lambda issue: issue.fields.resolution.name if issue.fields.resolution else "",
     "customfield_10978": lambda issue: (
         issue.renderedFields.customfield_10978 if issue.renderedFields else ""
@@ -64,17 +69,17 @@ class JiraStatusCache:
         return {}
 
     def get(self, issue_id):
-        return self.cache.get(issue_id)
+        return self.cache.get(issue_id.strip().upper())
 
     def get_many(self, issue_ids):
-        results = {issue_id: self.cache.get(issue_id) for issue_id in issue_ids}
+        results = {issue_id: self.get(issue_id) for issue_id in issue_ids}
         logger.debug(
             f"Retrieved {sum(1 for v in results.values() if v is not None)} entries from cache"
         )
         return results
 
     def update(self, issue_id, data):
-        self.cache[issue_id] = data | {"timestamp": time.time()}
+        self.cache[issue_id.strip().upper()] = data | {"timestamp": time.time()}
 
     def save(self):
         logger.debug(f"Saving {len(self.cache)} entries to Jira cache file")
@@ -85,7 +90,7 @@ class JiraStatusCache:
         ttl = self.cache_ttl_days * 86400
         old_count = len(data.get("issues", {}))
         self.cache = {
-            key: value
+            key.strip().upper(): value
             for key, value in data.get("issues", {}).items()
             if now - value.get("timestamp", 0) <= ttl
         }
@@ -102,8 +107,11 @@ def is_open_jira(issue_id):
     :param issue_id: The Jira reference e.g: SAT-20548
     :type issue_id: str
     """
-    issue_id = issue_id.strip()
-    jira = try_from_cache(issue_id)
+    issue_id = issue_id.strip().upper()
+    return _is_open(issue_id, try_from_cache(issue_id, refresh=_can_use_fix_versions))
+
+
+def _is_open(issue_id, jira):
     if jira.get("is_open") is not None:  # issue has been already processed
         return jira["is_open"]
 
@@ -115,8 +123,40 @@ def is_open_jira(issue_id):
     if status in JIRA_OPEN_STATUSES:
         return True
 
-    # Jira is Closed with a resolution in (Done, Done-Errata, ...)
-    return status not in JIRA_CLOSED_STATUSES and status != JIRA_ONQA_STATUS
+    if status not in JIRA_CLOSED_STATUSES and status != JIRA_ONQA_STATUS:
+        return True
+    if not _is_satellite_issue(issue_id, jira) or (
+        status in JIRA_CLOSED_STATUSES and resolution in JIRA_WONTFIX_RESOLUTIONS
+    ):
+        return False
+
+    release = _tested_release()
+    if release is None:
+        logger.debug(f"{issue_id} using Jira status: missing or invalid tested release")
+        return False
+
+    names = jira.get('fixVersions')
+    fixes = [fix for name in names or [] if (fix := _parse_release(name, jira_name=True))]
+    if not fixes:
+        reason = "no usable fix versions" if names else "missing or empty fix versions"
+        logger.debug(f"{issue_id} using Jira status: {reason}")
+        return False
+
+    return not any(fix[:2] == release[:2] and fix[2] <= release[2] for fix in fixes)
+
+
+def _parse_release(value, *, jira_name=False):
+    if isinstance(value, str):
+        prefix = r'(?:(?:Red Hat )?Satellite )?' if jira_name else ''
+        if match := re.fullmatch(prefix + r'([0-9]+)\.([0-9]+)\.([0-9]+)', value.strip(), re.I):
+            return tuple(map(int, match.groups()))
+    return None
+
+
+def _is_satellite_issue(issue_id, terminal):
+    return issue_id.upper().startswith('SAT-') and (
+        terminal.get('key') or issue_id
+    ).upper().startswith('SAT-')
 
 
 def are_all_jira_open(issue_ids):
@@ -131,7 +171,6 @@ def are_any_jira_open(issue_ids):
 
 def should_deselect_jira(issue_id):
     """Check if test should be deselected based on marked issue_id."""
-    issue_id = issue_id.strip()
     jira = try_from_cache(issue_id)
     if jira.get("is_deselected") is not None:  # issue has been already processed
         return jira["is_deselected"]
@@ -154,32 +193,53 @@ def follow_duplicates(jira):
     return jira
 
 
-def try_from_cache(issue_id):
-    """Fetch issue from pytest.issue_data, jira_cache, or API."""
-    try:
-        issue = (
-            getattr(pytest, 'issue_data', {}).get(issue_id)
-            if hasattr(pytest, 'issue_data')
-            else None
+def needs_fix_versions(issue_id, issue):
+    """Whether this legacy raw record needs Jira fix-version metadata."""
+    terminal = follow_duplicates(issue)
+    return (
+        _is_satellite_issue(issue_id, terminal)
+        and issue.get('is_open') is None
+        and terminal.get('is_open') is None
+        and terminal.get('status') is not None
+        and 'fixVersions' not in terminal
+        # The requested key cannot refresh an anonymous duplicate's terminal issue.
+        and (not issue.get('dupe_data') or bool(terminal.get('key')))
+    )
+
+
+def _can_use_fix_versions(issue_id, issue):
+    terminal = follow_duplicates(issue)
+    status = terminal.get('status')
+    return (
+        needs_fix_versions(issue_id, issue)
+        and _tested_release() is not None
+        and (status == JIRA_ONQA_STATUS or status in JIRA_CLOSED_STATUSES)
+        and not (
+            status in JIRA_CLOSED_STATUSES
+            and terminal.get('resolution') in JIRA_WONTFIX_RESOLUTIONS
         )
-        if issue and (issue.get('key') or issue.get('status') is not None):
+    )
+
+
+def _tested_release():
+    version = getattr(getattr(settings, 'server', None), 'version', None)
+    return _parse_release(getattr(version, 'release', None))
+
+
+def try_from_cache(issue_id, *, refresh=None):
+    """Prefer collection data, then the Jira cache, then the API."""
+    issue_id = issue_id.strip().upper()
+    issue = (getattr(pytest, 'issue_data', None) or {}).get(issue_id)
+    if issue and (issue.get('key') or issue.get('status') is not None or issue.get('dupe_data')):
+        if refresh is None or not refresh(issue_id, issue):
             return issue
-
-        # Finally try from JiraStatusCache
-        cached_data = jira_cache.get(issue_id)
-        if cached_data:
-            return cached_data
-
-        raise ValueError
-    except (KeyError, AttributeError, ValueError):  # pragma: no cover
-        # If not then call Jira API again
-        return get_single_jira(issue_id)
+        return get_single_jira(issue_id, {issue_id: issue}, refresh=refresh)
+    return get_single_jira(issue_id, refresh=refresh)
 
 
-# --- API Calls ---
-
-# cannot use lru_cache in functions that has unhashable args
-CACHED_RESPONSES = defaultdict(dict)
+# Keep unsuccessful refreshes out of the JSON cache.
+FAILED_REFRESHES = set()
+SINGLE_MISS_DEFAULTS = {}
 
 
 def _jira_client():
@@ -236,131 +296,127 @@ def get_jira(issue_ids, fields=None, expand='renderedFields', max_results=100):
         raise
 
 
-def get_data_jira(issue_ids, cached_data=None, jira_fields=None):  # pragma: no cover
-    """Get a list of marked Jira data and query Jira REST API.
+def _merge_terminal(issue, data):
+    if issue.get('dupe_data'):
+        return issue | {'dupe_data': _merge_terminal(issue['dupe_data'], data)}
+    return issue | data
 
-    :param issue_ids: Jira issue ids to get data for
-    :type issue_ids: list
-    :param cached_data: Cached data previously loaded from API
-    :type cached_data: dict
-    :param jira_fields: List of fields to be retrieved by a jira issue GET request
-    :type jira_fields: list
-    :returns: List of Jira object of response after status check
-    :rtype: list of dict
-    """
-    if not jira_fields:
-        jira_fields = JIRA_COMMON_FIELDS
 
-    if not issue_ids:
-        return []
+def get_data_jira(
+    issue_ids,
+    cached_data=None,
+    jira_fields=None,
+    *,
+    refresh=needs_fix_versions,
+    tolerate_timeout=False,
+):
+    """Return keyed cache hits and fetch missing issues or legacy fix-version metadata."""
+    fields = list(dict.fromkeys([*(jira_fields or JIRA_COMMON_FIELDS), 'key', 'fixVersions']))
+    issue_ids = list(dict.fromkeys(key.strip().upper() for key in issue_ids))
+    cached_data = {key.strip().upper(): value for key, value in (cached_data or {}).items()}
+    results = {}
+    pending = {}
+    missing = []
+    dirty = False
 
-    cached_by_call = CACHED_RESPONSES['get_data'].get(str(sorted(issue_ids)))
-    if cached_by_call:
-        return cached_by_call
+    for key in issue_ids:
+        cached = jira_cache.get(key)
+        issue = cached_data.get(key) or cached
+        if not issue:
+            missing.append(key)
+            continue
+        results[key] = issue | {'key': key}
+        if refresh is None or not refresh(key, issue):
+            continue
 
-    if cached_data:
-        logger.debug(f"Using cached data for {set(issue_ids)}")
-        if not all([f'{number}' in cached_data for number in issue_ids]):
-            logger.debug("There are Jira's out of cache.")
-        return [item for _, item in cached_data.items()]
+        terminal = follow_duplicates(issue)
+        target = (terminal.get('key') or key).upper()
+        prior = follow_duplicates(cached or {})
+        if (prior.get('key') or key).upper() != target or prior.get('is_open') is not None:
+            prior = {}
+        complete = prior if 'fixVersions' in prior else jira_cache.get(target)
+        if complete and 'fixVersions' in complete and not complete.get('dupe_data'):
+            data = {
+                field: value
+                for field, value in complete.items()
+                if field not in {'used_in', 'is_deselected'}
+            }
+            results[key] = _merge_terminal(results[key], data)
+            if prior and needs_fix_versions(key, cached):
+                jira_cache.update(key, _merge_terminal(cached, data))
+                dirty = True
+        else:
+            pending[key] = (target, prior)
 
-    # Check JiraStatusCache for all issues
-    cached_issues = jira_cache.get_many(issue_ids)
-    cached_issues = {k: v for k, v in cached_issues.items() if v is not None}
-
-    remaining_issues = [issue for issue in issue_ids if issue not in cached_issues]
-
-    # If all issues were in cache, return them
-    if not remaining_issues:
-        logger.debug(f"Using JiraStatusCache for {set(issue_ids)}")
-        return [cached_issues[issue_id] for issue_id in issue_ids]
-
-    # Ensure API key is set
-    if not (settings.jira.email and settings.jira.api_key):
+    refresh_targets = {target: None for target, _ in pending.values()}
+    targets = missing + [
+        target
+        for target in refresh_targets
+        if target not in FAILED_REFRESHES and target not in missing
+    ]
+    fetched = {}
+    if targets and settings.jira.email and settings.jira.api_key:
+        assert not {'is_open', 'version'}.intersection(fields)
+        if pending:
+            # Status and fix versions must come from the same issue snapshot.
+            fields = list(dict.fromkeys([*fields, *JIRA_COMMON_FIELDS]))
+        try:
+            fetched = {
+                issue.key.upper(): _issue_to_flat_dict(issue, fields)
+                for issue in get_jira(targets, fields)
+                if issue is not None and issue.key.upper() in targets
+            }
+        except TimedOutError:
+            FAILED_REFRESHES.update(refresh_targets)
+            if missing and not tolerate_timeout:
+                raise
+        FAILED_REFRESHES.update(refresh_targets.keys() - fetched.keys())
+    elif missing:
         logger.warning(
             "Config file is missing either jira email or api_key. Provide Jira email and api_key or a jira_cache.json."
         )
-        # Provide default data for collected Jira's.
-        default_data = [get_default_jira(issue_id) for issue_id in remaining_issues]
-        # Update cache with defaults
-        for issue in default_data:
-            jira_cache.update(issue['key'], issue)
+        fetched = {key: get_default_jira(key) for key in missing}
+
+    for key, data in fetched.items():
+        if key not in pending:
+            jira_cache.update(key, (jira_cache.get(key) or {}) | data)
+    results.update({key: fetched[key] for key in missing if key in fetched})
+
+    for key, (target, prior) in pending.items():
+        if 'fixVersions' not in fetched.get(target, {}):
+            continue
+        cached = jira_cache.get(key) or {}
+        terminal = follow_duplicates(results[key])
+        results[key] = _merge_terminal(results[key], prior | terminal | fetched[target])
+        # The usage collection is local to pytest, not part of the Jira cache.
+        raw = {field: value for field, value in results[key].items() if field != 'used_in'}
+        cache_base = {} if cached.get('is_open') is not None else cached
+        jira_cache.update(key, cache_base | raw)
+
+    if dirty or fetched:
         jira_cache.save()
-
-        # Return combination of cached and default data
-        return [
-            cached_issues[issue_id] for issue_id in issue_ids if issue_id in cached_issues
-        ] + default_data
-
-    # No cached data so Call Jira API for remaining issues
-    logger.debug(f"Calling Jira API for {set(remaining_issues)}")
-    # Following fields are dynamically calculated/loaded
-    for field in ('is_open', 'version'):
-        assert field not in jira_fields
-
-    # Generate jql
-    if isinstance(remaining_issues, str):
-        remaining_issues = [issue_id.strip() for issue_id in remaining_issues.split(',')]
-    issues = get_jira(remaining_issues, jira_fields)
-    fetched_data = [
-        _issue_to_flat_dict(issue, jira_fields) for issue in issues if issue is not None
-    ]
-
-    # Update cache with new data
-    for issue in fetched_data:
-        jira_cache.update(issue['key'], issue)
-    jira_cache.save()
-
-    # Combine cached and fetched data
-    result_data = [
-        cached_issues[issue_id] for issue_id in issue_ids if issue_id in cached_issues
-    ] + fetched_data
-    CACHED_RESPONSES['get_data'][str(sorted(issue_ids))] = result_data
-    return result_data
+    return [results[key] for key in issue_ids if key in results]
 
 
-def get_single_jira(issue_id, cached_data=None):  # pragma: no cover
-    """Call Jira API to get a single Jira data and cache it
+def get_single_jira(issue_id, cached_data=None, *, refresh=None):
+    """Look up one issue using the same fetch and refresh path as bulk requests."""
+    issue_id = issue_id.strip().upper()
+    if not cached_data and not jira_cache.get(issue_id) and issue_id in SINGLE_MISS_DEFAULTS:
+        return SINGLE_MISS_DEFAULTS[issue_id]
+    try:
+        if data := get_data_jira([issue_id], cached_data, refresh=refresh):
+            return data[0]
+    except TimedOutError:
+        logger.warning(f"Failed to fetch data for {issue_id} after retries. Using default.")
+    return SINGLE_MISS_DEFAULTS.setdefault(issue_id, get_default_jira(issue_id))
 
-    :param issue_id: Jira issue id
-    :type issue_id: str
-    :param cached_data: Cached data previously loaded from API
-    :type cached_data: dict
-    """
-    issue_id = issue_id.strip()
-    cached_data = cached_data or {}
-    jira_data = CACHED_RESPONSES['get_single'].get(issue_id)
-    if not jira_data:
-        try:
-            # First try from provided cache
-            if issue_id in cached_data:
-                jira_data = cached_data[issue_id]
-            else:
-                # Then try from JiraStatusCache
-                cached = jira_cache.get(issue_id)
-                if cached:
-                    jira_data = cached
-                else:
-                    # Finally call API
-                    try:
-                        jira_data = get_data_jira([issue_id], cached_data)
-                        jira_data = jira_data and jira_data[0]
-                    except TimedOutError:
-                        logger.warning(
-                            f"Failed to fetch data for {issue_id} after retries. Using default."
-                        )
-                        jira_data = get_default_jira(issue_id)
 
-                    # Update cache with new data if found
-                    if jira_data:
-                        jira_cache.update(issue_id, jira_data)
-                        jira_cache.save()
-        except (KeyError, TypeError):
-            # Return default if anything goes wrong
-            jira_data = get_default_jira(issue_id)
-
-        CACHED_RESPONSES['get_single'][issue_id] = jira_data
-    return jira_data or get_default_jira(issue_id)
+def get_blocker_snapshot(issue_ids):
+    """Resolve blocker decisions once, including legacy status and true-miss fallbacks."""
+    keys = {key.strip().upper(): True for key in issue_ids}
+    data = get_data_jira(keys, refresh=_can_use_fix_versions, tolerate_timeout=True)
+    keys.update({issue['key']: _is_open(issue['key'], issue) for issue in data})
+    return keys
 
 
 def get_default_jira(issue_id):  # pragma: no cover
