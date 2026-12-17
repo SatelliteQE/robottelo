@@ -14,7 +14,6 @@
 
 from datetime import UTC, datetime, timedelta
 import re
-import time
 
 from fauxfactory import gen_string
 import pytest
@@ -1155,6 +1154,7 @@ def test_positive_applied_errata_by_install_date(
     assert module_rhel_contenthost.subscribed
     module_rhel_contenthost.execute(r'subscription-manager repos --enable \*')
     # Install all FAKE_9_YUM outdated pkgs
+    action_start = int(datetime.now(UTC).timestamp())
     assert (
         module_rhel_contenthost.execute(
             f'yum install -y {" ".join(FAKE_9_YUM_OUTDATED_PACKAGES)}'
@@ -1162,9 +1162,11 @@ def test_positive_applied_errata_by_install_date(
         == 0
     )
     assert module_rhel_contenthost.execute('subscription-manager refresh').status == 0
+    module_target_sat.api_factory.wait_for_errata_applicability_task(
+        host_id=module_rhel_contenthost.nailgun_host.id,
+        from_when=action_start,
+    )
     assert module_rhel_contenthost.applicable_errata_count == len(ERRATUM_IDS)
-    # sleep added to reduce flakiness of the test
-    time.sleep(10)
     # 'Since' time for today (UTC): set to 5 minutes prior to installs below
     today_utc = (datetime.now(UTC) - timedelta(minutes=5)).strftime('%Y-%m-%d %H:%M:%S')
     # Apply all FAKE_9_YUM erratum
