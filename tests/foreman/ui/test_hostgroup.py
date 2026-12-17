@@ -420,7 +420,7 @@ def test_positive_non_admin_viewer_role_read(
 
 
 def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
-    test_name, module_target_sat, module_location, module_ks_content
+    test_name, module_target_sat, module_ks_content
 ):
     """A nested host group that inherits its content view, lifecycle environment and
     content source from its parent can be assigned a matching kickstart repository via
@@ -433,8 +433,12 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
         1. Create a parent host group with explicit content source, content view,
            lifecycle environment, architecture, operating system and kickstart
            repository.
-        2. In the UI, create a child host group under the parent leaving content view,
-           lifecycle environment and content source inherited.
+        2. In the UI, create a child host group under the parent (default location)
+           leaving content view, lifecycle environment and content source inherited.
+           Note: a freshly created module location renders the Synced Content
+           repository dropdown disabled with only the 'Inherit parent' option on
+           6.21/stream builds, so the repository can never be selected and the test
+           fails at the reopen assertion.
         3. Edit the child, on the Operating System tab explicitly select the same
            matching kickstart repository and save.
         4. Reopen the child and confirm the kickstart repository persisted while the
@@ -458,7 +462,9 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
     sat.api.HostGroup(
         name=parent_name,
         organization=[org],
-        location=[module_location],
+        # Default location: on this Satellite snap, creating/selecting a fresh
+        # module location renders the Synced Content select disabled with only the
+        # 'Inherit parent' option for inherited child hostgroups.
         content_source=content.content_source,
         # 6.20+: content view environments are a single entity — reuse the id
         # precomputed by the module_ks_content fixture. For 6.19.z and below,
@@ -470,7 +476,6 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
     ).create()
     with sat.ui_session(test_name) as session:
         session.organization.select(org_name=org.name)
-        session.location.select(loc_name=module_location.name)
         # Create a child that inherits content view, LCE and content source
         session.hostgroup.create(
             {
