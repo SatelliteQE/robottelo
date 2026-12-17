@@ -1695,7 +1695,6 @@ PERMISSIONS_UI = {
         'escalate_roles',
         'view_statuses',
         'generate_ansible_inventory',
-        # 'download_bootdisk', # Not available in containerized
         'my_organizations',
         'generate_foreman_rh_cloud',
         'view_foreman_rh_cloud',
@@ -2543,6 +2542,7 @@ WEBHOOK_METHODS = [
 LIFECYCLE_METADATA_FILE = '/usr/share/satellite/lifecycle-metadata.yml'
 
 OPENSSH_RECOMMENDATION = 'Decreased security: OpenSSH config permissions'
+OPENSSH_RECOMMENDATION_RULE_ID = "hardening_ssh_config_perms|OPENSSH_HARDENING_CONFIG_PERMS"
 INCORRECT_PERM_RECOMMENDATION = 'Incorrect permissions on sensitive files'
 DNF_RECOMMENDATION = (
     'The dnf installs lower versions of packages when the "best" '

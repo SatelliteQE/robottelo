@@ -93,14 +93,11 @@ POWER_OPERATIONS = {
 def lru_sat_ready_rhel(rhel_ver):
     """Deploy bare RHEL system ready for Satellite installation."""
     rhel_version = rhel_ver or settings.server.version.rhel_version
-    deploy_args = (
-        settings.server.deploy_arguments
-        | {
-            'deploy_rhel_version': rhel_version,
-            'workflow': settings.server.deploy_workflows.os,
-        }
-        | settings.flavors.default
-    )
+    deploy_args = settings.server.deploy_arguments | {
+        'deploy_rhel_version': rhel_version,
+        'deploy_flavor': settings.flavors.default,
+        'workflow': settings.server.deploy_workflows.os,
+    }
     return Broker(**deploy_args, host_class=Satellite).checkout()
 
 
@@ -1290,6 +1287,17 @@ class ContentHost(Host, ContentHostMixins):
         result = self.execute('insights-client --unregister')
         if result.status != 0:
             raise ContentHostError('Failed to unregister client from Insights through Satellite')
+
+    def get_insights_id(self):
+        """Return the insights machine-id for this host.
+
+        :return: The machine-id string.
+        :rtype: str
+        """
+        result = self.execute('cat /etc/insights-client/machine-id')
+        if result.status != 0:
+            raise ContentHostError('Failed to get insights machine-id')
+        return result.stdout.strip()
 
     def set_infrastructure_type(self, infrastructure_type='physical'):
         """Force host to appear as bare-metal or virtual machine in subscription-manager fact.

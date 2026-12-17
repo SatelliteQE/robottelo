@@ -8,9 +8,10 @@
 
 """
 
+from contextlib import ExitStack
 from random import choice, randint, shuffle
 
-from fauxfactory import gen_url
+from fauxfactory import gen_string, gen_url
 import pytest
 from requests.exceptions import HTTPError
 
@@ -490,6 +491,217 @@ class TestDockerContentView:
             lce = module_target_sat.api.LifecycleEnvironment(organization=module_org).create()
             comp_cvv.promote(data={'environment_ids': lce.id, 'force': False})
             assert len(comp_cvv.read().environment) == i + 1
+
+
+class TestContainerContentViewPathOverlap:
+    """Test overlapping container registry paths in content views.
+
+    :CaseComponent: ContentViews
+
+    :team: Artemis
+    """
+
+    @pytest.fixture(scope='class')
+    def class_parent_child_repositories(cls, module_product, module_target_sat):
+        """Create repositories with parent and child upstream repository paths."""
+        parent_path = gen_string('alpha').lower()
+        repos = []
+        with ExitStack() as cleanup:
+            for path in (parent_path, f'{parent_path}/child'):
+                repo = _create_repository(
+                    module_target_sat, module_product, name=gen_string('alpha'), upstream_name=path
+                )
+                repos.append(repo)
+                cleanup.callback(
+                    repo.delete_with_args, data={'remove_from_content_view_versions': True}
+                )
+            yield parent_path, repos
+
+    def test_negative_registry_name_pattern_results_in_child_publish_then_promote(
+        self, module_org, class_parent_child_repositories, module_target_sat
+    ):
+        """Publish a content view, then promote it to an environment with overlapping paths.
+
+        :id: 004a527a-388c-458d-9e27-b74932c46393
+
+        :steps:
+            1. Create a content view containing two container repositories with upstream repository names that
+               form a parent and child path.
+            2. Set the destination lifecycle environment registry name pattern to use upstream repository names.
+            3. Publish the content view to Library.
+            4. Promote the published version to the destination lifecycle environment.
+
+        :expectedresults: Publishing creates a new content view version. Promotion returns HTTP 409 and includes both
+            paths in the error. The content view version has no destination association and its last event is publish.
+            The destination lifecycle environment contains no repositories.
+        """
+        api = module_target_sat.api
+        parent_path, repos = class_parent_child_repositories
+        cv = api.ContentView(organization=module_org, repository=repos).create()
+        destination = api.LifecycleEnvironment(
+            organization=module_org, registry_name_pattern='<%= repository.docker_upstream_name %>'
+        ).create()
+
+        cv.publish()
+        versions = cv.read().version
+        assert len(versions) == 1
+        version = versions[0]
+        with pytest.raises(HTTPError) as error:
+            version.promote(data={'environment_ids': [destination.id]})
+        response = error.value.response
+        assert response.status_code == 409
+        message = response.json()['errors'][0]
+        parent = f"'{parent_path}' for repository '{repos[0].name}'"
+        child = f"'{parent_path}/child' for repository '{repos[1].name}'"
+        assert (
+            f'Distribution path {parent} overlaps path {child}' in message
+            or f'Distribution path {child} overlaps path {parent}' in message
+        ), message
+
+        after_conflict = version.read_json()
+        assert destination.id not in {
+            entry['environment_id'] for entry in after_conflict['content_view_environments']
+        }
+        assert after_conflict['last_event']['action'] == 'publish'
+        assert api.Repository().search(query={'environment_id': destination.id}) == []
+
+    def test_negative_registry_name_pattern_results_in_child_combined_publish_and_promote(
+        self, module_org, class_parent_child_repositories, module_target_sat
+    ):
+        """Publish a content view with a promotion destination whose registry paths overlap.
+
+        :id: aaf2b6ff-9331-4c5f-9ab3-281350a85ffe
+
+        :steps:
+            1. Create a content view containing two container repositories with upstream repository names that
+               form a parent and child path.
+            2. Set the destination lifecycle environment registry name pattern to use upstream repository names.
+            3. Publish and promote the content view to the destination lifecycle environment.
+
+        :expectedresults: The call returns HTTP 409 and includes both paths in the error. The content view version has
+            no destination association and its last event is publish. The destination lifecycle environment contains no
+            repositories.
+        """
+        api = module_target_sat.api
+        parent_path, repos = class_parent_child_repositories
+        cv = api.ContentView(organization=module_org, repository=repos).create()
+        destination = api.LifecycleEnvironment(
+            organization=module_org, registry_name_pattern='<%= repository.docker_upstream_name %>'
+        ).create()
+
+        with pytest.raises(HTTPError) as error:
+            cv.publish(data={'environment_ids': [destination.id]})
+        response = error.value.response
+        assert response.status_code == 409
+        message = response.json()['errors'][0]
+        parent = f"'{parent_path}' for repository '{repos[0].name}'"
+        child = f"'{parent_path}/child' for repository '{repos[1].name}'"
+        assert (
+            f'Distribution path {parent} overlaps path {child}' in message
+            or f'Distribution path {child} overlaps path {parent}' in message
+        ), message
+
+        after_conflict = cv.read()
+        assert after_conflict.version == []
+        assert destination.id not in {env.id for env in after_conflict.environment}
+        assert api.Repository().search(query={'environment_id': destination.id}) == []
+        assert cv.history() == []
+
+    def test_negative_update_registry_name_pattern_results_in_child(
+        self, module_org, class_parent_child_repositories, module_target_sat
+    ):
+        """Update a populated lifecycle environment's pattern such that registry paths would overlap.
+
+        :id: 2de29cd9-bae7-459b-8cba-77b6f547132c
+
+        :steps:
+            1. Create a content view containing two container repositories with upstream repository names that
+               form a parent and child path.
+            2. Set the destination lifecycle environment registry name pattern to a valid schema.
+            3. Publish and promote the content view to the destination lifecycle environment.
+            4. Update the destination repository name pattern to use upstream repository names.
+
+        :expectedresults: The update returns HTTP 422 with both paths in the registry_name_pattern error. The
+            destination retains the pattern that uses repository labels afterward.
+        """
+        api = module_target_sat.api
+        parent_path, repos = class_parent_child_repositories
+        cv = api.ContentView(organization=module_org, repository=repos).create()
+        original_pattern = '<%= lifecycle_environment.label %>/<%= repository.label %>'
+        destination = api.LifecycleEnvironment(
+            organization=module_org, registry_name_pattern=original_pattern
+        ).create()
+
+        cv.publish()
+        version = cv.read().version[0]
+        version.promote(data={'environment_ids': [destination.id]})
+        associations = version.read_json()['content_view_environments']
+        assert [entry['environment_id'] for entry in associations].count(destination.id) == 1
+
+        destination.registry_name_pattern = '<%= repository.docker_upstream_name %>'
+        with pytest.raises(HTTPError) as error:
+            destination.update(['registry_name_pattern'])
+        response = error.value.response
+        assert response.status_code == 422
+        message = response.json()['errors']['registry_name_pattern'][0]
+        parent = f"'{parent_path}' for repository '{repos[0].name}'"
+        child = f"'{parent_path}/child' for repository '{repos[1].name}'"
+        assert (
+            f'Distribution path {parent} overlaps path {child}' in message
+            or f'Distribution path {child} overlaps path {parent}' in message
+        ), message
+
+        assert destination.read().registry_name_pattern == original_pattern
+
+    def test_negative_promote_composite_with_parent_child_container_paths(
+        self, module_org, class_parent_child_repositories, module_target_sat
+    ):
+        """Publish a composite content view, then promote it to an environment with overlapping paths.
+
+        :id: 48cc2d58-7d64-45dd-8fe3-6ab7172bfac6
+
+        :steps:
+            1. Publish a content view containing two container repositories whose upstream repository names form a
+               parent and child path.
+            2. Create a composite content view containing that component version and publish it to Library.
+            3. Set the destination lifecycle environment's registry name pattern to use upstream repository names.
+            4. Promote the published composite version to the destination lifecycle environment.
+
+        :expectedresults: Promotion returns HTTP 409 and includes both paths in the error. The composite version has no
+            destination association and its last event is publish. The destination lifecycle environment contains no
+            repositories.
+        """
+        api = module_target_sat.api
+        parent_path, repos = class_parent_child_repositories
+        component = api.ContentView(organization=module_org, repository=repos).create()
+        component.publish()
+        composite = api.ContentView(
+            organization=module_org, composite=True, component=[component.read().version[0]]
+        ).create()
+        composite.publish()
+        version = composite.read().version[0]
+        destination = api.LifecycleEnvironment(
+            organization=module_org, registry_name_pattern='<%= repository.docker_upstream_name %>'
+        ).create()
+
+        with pytest.raises(HTTPError) as error:
+            version.promote(data={'environment_ids': [destination.id]})
+        response = error.value.response
+        assert response.status_code == 409
+        message = response.json()['errors'][0]
+        parent = f"'{parent_path}' for repository '{repos[0].name}'"
+        child = f"'{parent_path}/child' for repository '{repos[1].name}'"
+        assert (
+            f'Distribution path {parent} overlaps path {child}' in message
+            or f'Distribution path {child} overlaps path {parent}' in message
+        ), message
+
+        after_conflict = version.read_json()
+        assert destination.id not in {
+            entry['environment_id'] for entry in after_conflict['content_view_environments']
+        }
+        assert after_conflict['last_event']['action'] == 'publish'
+        assert api.Repository().search(query={'environment_id': destination.id}) == []
 
 
 class TestDockerActivationKey:

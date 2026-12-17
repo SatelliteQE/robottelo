@@ -1355,6 +1355,8 @@ def test_positive_set_multi_line_and_with_spaces_parameter_value(function_host, 
         from yaml format
 
     :BZ: 1315282
+
+    :BlockedBy: SAT-55230
     """
     param_name = gen_string('alpha').lower()
     # long string that should be escaped and affected by line break with
