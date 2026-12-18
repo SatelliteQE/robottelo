@@ -736,9 +736,9 @@ def test_iop_insights_rbac_edit_permissions(
 
         # Test Vulnerability with edit permissions
         session.cloudvulnerability.edit_vulnerabilities(CVE_ID)
-        vulnerabilities = session.cloudvulnerability.read()
+        vulnerabilities = session.cloudvulnerability.read_cve(CVE_ID)
         # Find the edited CVE in the list of vulnerabilities
-        assert vulnerabilities[0]['Status'] == 'In review'
+        assert vulnerabilities['Status'] == 'In review'
 
 
 @pytest.mark.rhel_ver_list([settings.content_host.default_rhel_version])
