@@ -134,19 +134,24 @@ def module_synced_repos(module_target_sat, module_sca_manifest):
     return {'custom': synced['cust_repo'], 'rh': synced['rh_repo']}
 
 
-def _assert_backup_files(server, backup_dir, skip_pulp=False, split_tar=False):
-    """Verify that backup directory contains all expected files.
+def _assert_backup_files(server, backup_dir, skip_pulp=False, split_tar=False, online=False):
+    """Verify that backup directory contains all expected files and the correct backup type.
 
     :param server: Satellite or Capsule server instance to execute commands on
     :param backup_dir: Path to the backup directory
     :param skip_pulp: Whether pulp content was skipped in the backup
     :param split_tar: Whether the pulp content archive was split into volumes
+    :param online: Whether the backup was taken online
     :return: Filenames found in the backup directory
     """
+    metadata = server.load_remote_yaml_file(f'{backup_dir}/metadata.yml')
+    expected_type = 'online' if online else 'offline'
+    assert metadata.type == expected_type, (
+        f'Expected backup type {expected_type!r}, found {metadata.type!r}'
+    )
     expected_files = SAT_FILES if type(server) is Satellite else CAPS_FILES
     if type(server) is Satellite and settings.remotedb.server:
         # External database names can be customized; metadata maps them to dump filenames.
-        metadata = server.load_remote_yaml_file(f'{backup_dir}/metadata.yml')
         expected_files = BASIC_FILES | {
             f'{metadata.database_mapping[name]}.dump' for name in DATABASES
         }
@@ -165,11 +170,19 @@ def _assert_backup_files(server, backup_dir, skip_pulp=False, split_tar=False):
 
 
 def _create_backup(
-    server, subdir, skip_pulp=False, base_backup=None, wait_for_tasks=True, tar_volume_size=None
+    server,
+    subdir,
+    skip_pulp=False,
+    base_backup=None,
+    wait_for_tasks=True,
+    tar_volume_size=None,
+    online=False,
 ):
-    """Run foremanctl backup and return the timestamped backup subdirectory path."""
+    """Run an offline or online foremanctl backup and return its timestamped subdirectory path."""
     cmd = f'foremanctl backup {subdir}'
     is_capsule = True if type(server) is Capsule else None
+    if online:
+        cmd += ' --online'
     if skip_pulp:
         cmd += ' --skip-pulp-content'
     if base_backup:
@@ -188,12 +201,15 @@ def _create_backup(
 
 
 @pytest.mark.destructive
+@pytest.mark.parametrize('online', [False, True], ids=['offline', 'online'])
 def test_positive_backup_restore_on_proxy(
-    module_target_sat, module_capsule_configured, module_synced_repos
+    module_target_sat, module_capsule_configured, module_synced_repos, online
 ):
-    """Verify backup and restore can perform on capsule (smart proxy)
+    """Verify offline and online backups can be restored on a capsule (smart proxy)
 
     :id: 8fc00792-313d-41a8-9dfb-40a2fc200b5d
+
+    :parametrized: yes
 
     :setup:
         1. Custom and RH repositories synced on the Satellite.
@@ -201,9 +217,9 @@ def test_positive_backup_restore_on_proxy(
            so the capsule holds pulp content to back up.
 
     :steps:
-        1. Run foremanctl backup <dir> --target-host proxy on proxy server
+        1. Run foremanctl backup <dir> --target-host proxy in the selected offline or online mode
         2. Verify the backup command completes and the backup directory is created
-        3. Verify the backup directory contains the expected backup files
+        3. Verify the backup directory contains the expected files and backup type metadata
         4. Drop the pulp artifacts on the capsule
         5. Run foremanctl restore <backup_dir> --target-host proxy --force on proxy server
         6. Verify the restore command completes successfully
@@ -220,15 +236,16 @@ def test_positive_backup_restore_on_proxy(
 
     :Verifies: SAT-45029
     """
-    # Assign the Library LCE to the capsule and sync, so there is content to back up
+    # Both parameter cases share the capsule, so only assign the Library LCE if missing.
     org = module_synced_repos['custom'].product.read().organization
     lce = module_target_sat.api.LifecycleEnvironment(organization=org).search(
         query={'search': f'name={LIBRARY_LCE}'}
     )[0]
-    module_capsule_configured.nailgun_capsule.content_add_lifecycle_environment(
-        data={'environment_id': lce.id}
-    )
-    sync_status = module_capsule_configured.nailgun_capsule.content_sync(timeout='60m')
+    capsule = module_capsule_configured.nailgun_capsule
+    assigned_lces = capsule.content_lifecycle_environments()['results']
+    if lce.id not in {env['id'] for env in assigned_lces}:
+        capsule.content_add_lifecycle_environment(data={'environment_id': lce.id})
+    sync_status = capsule.content_sync(timeout='60m')
     assert sync_status['result'] == 'success', 'Capsule content sync failed'
 
     repo_url = module_synced_repos['custom'].full_path.replace(
@@ -242,12 +259,14 @@ def test_positive_backup_restore_on_proxy(
 
     # Take a backup of capsule data using '--target-host proxy' option.
     # A smart proxy runs no Foreman tasks, so there is nothing for --wait-for-tasks to wait on.
-    backup_dir = _create_backup(module_capsule_configured, subdir, wait_for_tasks=False)
+    backup_dir = _create_backup(
+        module_capsule_configured, subdir, wait_for_tasks=False, online=online
+    )
 
     # Verify the backup directory was created
     result = module_capsule_configured.execute(f'test -d {backup_dir}')
     assert result.status == 0, f'Backup directory {backup_dir} was not created'
-    _assert_backup_files(module_capsule_configured, backup_dir)
+    _assert_backup_files(module_capsule_configured, backup_dir, online=online)
 
     # Drop the pulp artifacts to confirm the restore repopulates them
     module_capsule_configured.execute('rm -rf /var/lib/pulp/media/artifact')
@@ -308,17 +327,20 @@ def test_positive_offline_backup(module_target_sat):
 
 
 @pytest.mark.e2e
-def test_positive_backup_restore_split_tar(module_target_sat, module_synced_repos):
-    """Verify foremanctl splits pulp content into volumes and restores from them
+@pytest.mark.parametrize('online', [False, True], ids=['offline', 'online'])
+def test_positive_backup_restore_split_tar(module_target_sat, module_synced_repos, online):
+    """Verify offline and online backups split Pulp content into volumes and restore from them
 
     :id: 789ed846-6abb-442b-ae42-e918fa7e5b39
+
+    :parametrized: yes
 
     :setup:
         1. Repositories with sufficient content synced to the server
 
     :steps:
-        1. Run foremanctl backup with --tar-volume-size set to a small value
-        2. Verify pulp content is split into multiple numbered volumes within the size cap
+        1. Run an offline or online foremanctl backup with a small --tar-volume-size
+        2. Verify backup type metadata and multiple numbered pulp content volumes within the size cap
         3. Drop the pulp artifacts on the server
         4. Run foremanctl restore --force from the split backup
         5. Verify the restore completes and the server is healthy
@@ -336,11 +358,13 @@ def test_positive_backup_restore_split_tar(module_target_sat, module_synced_repo
     """
     set_size_kb = 100
     subdir = f'{BACKUP_DIR}{BACKUP_PREFIX}{gen_string("alpha")}'
-    backup_dir = _create_backup(module_target_sat, subdir, tar_volume_size=f'{set_size_kb}k')
+    backup_dir = _create_backup(
+        module_target_sat, subdir, tar_volume_size=f'{set_size_kb}k', online=online
+    )
 
     # Databases, config files and the pulp snapshot must still be present
     # (the monolithic pulp-content.tar.gz is replaced by the split volumes)
-    files = _assert_backup_files(module_target_sat, backup_dir, split_tar=True)
+    files = _assert_backup_files(module_target_sat, backup_dir, split_tar=True, online=online)
     assert 'pulp-content.tar.gz' not in files, (
         'Monolithic pulp-content.tar.gz should be replaced by the split volumes'
     )
@@ -405,17 +429,18 @@ def test_negative_backup_split_tar_invalid_size(module_target_sat, bad_size):
 
 
 @pytest.mark.e2e
+@pytest.mark.parametrize('online', [False, True], ids=['offline', 'online'])
 @pytest.mark.parametrize('skip_pulp', [False, True], ids=['include_pulp', 'skip_pulp'])
-def test_positive_backup_restore(module_target_sat, module_synced_repos, skip_pulp):
-    """Verify foremanctl restore recovers a satellite to its original state from backup
+def test_positive_backup_restore(module_target_sat, module_synced_repos, skip_pulp, online):
+    """Verify foremanctl restore recovers a satellite from an offline or online backup
 
     :id: cb8447fb-b25f-4ec7-b515-8fe7391bd867
 
     :parametrized: yes
 
     :steps:
-        1. Create a backup using foremanctl backup (with or without pulp content)
-        2. Verify backup contains expected files
+        1. Create an offline or online backup (with or without pulp content)
+        2. Verify backup contains expected files and metadata identifies the selected backup type
         3. Mutate content: add a new repo and delete the existing custom repo
         4. Remove pulp artifacts to confirm restore repopulates them (if pulp included)
         5. Run foremanctl restore with --force flag
@@ -436,9 +461,9 @@ def test_positive_backup_restore(module_target_sat, module_synced_repos, skip_pu
     :Verifies: SAT-44898
     """
     subdir = f'{BACKUP_DIR}{BACKUP_PREFIX}{gen_string("alpha")}'
-    backup_dir = _create_backup(module_target_sat, subdir, skip_pulp=skip_pulp)
+    backup_dir = _create_backup(module_target_sat, subdir, skip_pulp=skip_pulp, online=online)
 
-    _assert_backup_files(module_target_sat, backup_dir, skip_pulp=skip_pulp)
+    _assert_backup_files(module_target_sat, backup_dir, skip_pulp=skip_pulp, online=online)
 
     post_backup_repo = module_target_sat.api.Repository(
         url=settings.repos.yum_3.url, product=module_synced_repos['custom'].product
@@ -541,17 +566,20 @@ def test_positive_restore_validate(module_target_sat):
 
 
 @pytest.mark.e2e
-def test_positive_backup_restore_incremental(module_target_sat):
-    """Incremental backup/restore end-to-end test using foremanctl.
+@pytest.mark.parametrize('online', [False, True], ids=['offline', 'online'])
+def test_positive_backup_restore_incremental(module_target_sat, online):
+    """Incremental backup/restore end-to-end test using offline or online foremanctl backups.
 
     :id: 2fc57857-bba0-425e-a7f2-e70ff5cafaab
 
+    :parametrized: yes
+
     :steps:
         1. Sync a custom repository
-        2. Take an initial backup with foremanctl
+        2. Take an initial backup with foremanctl using the selected offline or online mode
         3. Create additional content (sync another repo)
-        4. Take an incremental backup referencing the initial one
-        5. Verify expected files are present in the incremental backup
+        4. Take an incremental backup referencing the initial one using the same backup mode
+        5. Verify expected files and backup type metadata in both backups
         6. Restore the initial backup and check system health
         7. Verify the additional content is missing
         8. Restore the incremental backup and check system health
@@ -575,7 +603,8 @@ def test_positive_backup_restore_incremental(module_target_sat):
     initial_repo = initial_repo.read()
 
     subdir = f'{BACKUP_DIR}{BACKUP_PREFIX}{gen_string("alpha")}'
-    init_backup_dir = _create_backup(module_target_sat, subdir)
+    init_backup_dir = _create_backup(module_target_sat, subdir, online=online)
+    _assert_backup_files(module_target_sat, init_backup_dir, online=online)
 
     secondary_repo = module_target_sat.api.Repository(
         url=settings.repos.yum_3.url, product=product
@@ -583,9 +612,11 @@ def test_positive_backup_restore_incremental(module_target_sat):
     secondary_repo.sync()
     secondary_repo = secondary_repo.read()
 
-    inc_backup_dir = _create_backup(module_target_sat, subdir, base_backup=init_backup_dir)
+    inc_backup_dir = _create_backup(
+        module_target_sat, subdir, base_backup=init_backup_dir, online=online
+    )
 
-    _assert_backup_files(module_target_sat, inc_backup_dir)
+    _assert_backup_files(module_target_sat, inc_backup_dir, online=online)
 
     result = module_target_sat.execute(
         f'foremanctl restore {init_backup_dir} --force',
