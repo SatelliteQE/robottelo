@@ -463,7 +463,8 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
             'name': gen_string('alpha'),
             'organization-ids': content.org.id,
             'content-source-id': content.content_source.id,
-            'content-view-environment-id': content.cvenv_id,
+            'content-view': content.cv.name,
+            'lifecycle-environment-id': content.lce.id,
             'architecture-id': content.arch.id,
             'operatingsystem-id': content.os.id,
             'kickstart-repository-id': content.ksrepo.id,
@@ -473,7 +474,7 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
     assert parent['lifecycle-environment']['name'] == content.lce.name
 
     # Child created with inherited content settings + explicit kickstart repository.
-    # Omitting content-view-environment-id and content-source-id forces inheritance.
+    # Omitting content-view and lifecycle-environment-id forces inheritance.
     child_create = sat.cli.HostGroup.create(
         {
             'name': gen_string('alpha'),

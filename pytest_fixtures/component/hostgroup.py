@@ -21,7 +21,7 @@ def module_hostgroup_with_org_loc(module_target_sat, module_org, module_location
 
 
 @pytest.fixture(scope='module')
-def module_ks_content(module_target_sat, module_sca_manifest_org):
+def module_ks_content(request, module_target_sat, module_sca_manifest_org):
     """Set up kickstart content for nested host group inheritance tests.
 
     Enables and syncs a RHEL BaseOS kickstart repository, builds a content view that
@@ -33,6 +33,52 @@ def module_ks_content(module_target_sat, module_sca_manifest_org):
     """
     sat = module_target_sat
     org = module_sca_manifest_org
+    created = {}
+
+    @request.addfinalizer
+    def _teardown():
+        """Best-effort cleanup for resources created by this fixture.
+
+        Registered via ``request.addfinalizer`` so it runs even if fixture
+        setup raises partway through (e.g. sync failure, promote timeout) —
+        resources created so far are still cleaned up.
+        """
+        lce = created.get('lce')
+        cv = created.get('cv')
+
+        if lce is not None:
+            try:
+                for hg in sat.api.HostGroup().search(
+                    query={'search': f'lifecycle_environment = {lce.name}'}
+                ):
+                    try:
+                        hg.delete()
+                    except HTTPError:
+                        logger.exception('Failed to delete hostgroup in teardown')
+            except HTTPError:
+                logger.exception('Failed to search hostgroups in teardown')
+
+        if cv is not None:
+            try:
+                for version in cv.read().version:
+                    try:
+                        version.delete()
+                    except HTTPError:
+                        logger.exception('Failed to delete content view version in teardown')
+            except HTTPError:
+                logger.exception('Failed to read content view version list in teardown')
+
+        if cv is not None:
+            try:
+                cv.delete()
+            except HTTPError:
+                logger.exception('Failed to delete content view in teardown')
+        if lce is not None:
+            try:
+                lce.delete()
+            except HTTPError:
+                logger.exception('Failed to delete lifecycle environment in teardown')
+
     ks = constants.REPOS['kickstart']['rhel9_bos']
     # Enable and sync the RHEL BaseOS kickstart repository
     repo_id = sat.api_factory.enable_rhrepo_and_fetchid(
@@ -47,12 +93,20 @@ def module_ks_content(module_target_sat, module_sca_manifest_org):
     ksrepo.sync(timeout=2500)
     # Content view containing the kickstart repository
     cv = sat.api.ContentView(organization=org, repository=[ksrepo]).create()
+    created['cv'] = cv
     cv.publish()
     cv = cv.read()
     # Lifecycle environment the content view is promoted into
     lce = sat.api.LifecycleEnvironment(organization=org).create()
+    created['lce'] = lce
     cv.version[-1].read().promote(data={'environment_ids': lce.id, 'force': False})
-    cvenv_id = sat.api_factory.get_cvenv_id(cv, lce)
+    # Content view environment id — used by the 6.20+ / stream builds to
+    # attach a hostgroup to a promoted CV in one call. Inlined here (instead of
+    # an api_factory helper) so this fixture works on all Satellite releases.
+    cvenv_resp = sat.api.ContentViewEnvironment().list_content_view_environments(
+        params={'content_view_id': cv.id, 'lifecycle_environment_id': lce.id}
+    )
+    cvenv_id = cvenv_resp['results'][0]['id']
     # Operating system and architecture compatible with the kickstart repository
     rhel_xy = Version(ks['version'])
     arch = (
@@ -68,7 +122,7 @@ def module_ks_content(module_target_sat, module_sca_manifest_org):
         .read()
     )
     content_source = sat.get_default_smart_proxy()
-    yield Box(
+    return Box(
         org=org,
         lce=lce,
         cv=cv,
@@ -79,26 +133,6 @@ def module_ks_content(module_target_sat, module_sca_manifest_org):
         arch=arch,
         content_source=content_source,
     )
-    # Teardown: remove host groups still bound to the fixture's lifecycle environment
-    # (created by the test under test) so the CV/LCE can be deleted.
-    for hg in sat.api.HostGroup().search(query={'search': f'lifecycle_environment = {lce.name}'}):
-        try:
-            hg.delete()
-        except HTTPError:
-            logger.exception('Failed to delete hostgroup in teardown')
-    for version in cv.read().version:
-        try:
-            version.delete()
-        except HTTPError:
-            logger.exception('Failed to delete content view version in teardown')
-    try:
-        cv.delete()
-    except HTTPError:
-        logger.exception('Failed to delete content view in teardown')
-    try:
-        lce.delete()
-    except HTTPError:
-        logger.exception('Failed to delete lifecycle environment in teardown')
 
 
 @pytest.fixture(scope='class')
