@@ -2195,7 +2195,7 @@ JIRA_WONTFIX_RESOLUTIONS = (
     "Not a Bug",
     "MirrorOrphan",
 )
-JIRA_COMMON_FIELDS = ['key', 'status', 'labels', 'resolution']
+JIRA_COMMON_FIELDS = ['key', 'status', 'labels', 'resolution', 'fixVersions']
 
 GROUP_MEMBERSHIP_MAPPER = {
     "config": {
