@@ -436,8 +436,8 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
         2. In the UI, create a child host group under the parent (default location)
            leaving content view, lifecycle environment and content source inherited.
            Note: a freshly created module location renders the Synced Content
-           repository dropdown disabled with only the 'Inherit parent' option on
-           6.21/stream builds, so the repository can never be selected and the test
+           repository dropdown disabled with only the 'Inherit parent' option,
+           so the repository can never be selected and the test
            fails at the reopen assertion.
         3. Edit the child, on the Operating System tab explicitly select the same
            matching kickstart repository and save.
@@ -467,8 +467,7 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
         # 'Inherit parent' option for inherited child hostgroups.
         content_source=content.content_source,
         # 6.20+: content view environments are a single entity — reuse the id
-        # precomputed by the module_ks_content fixture. For 6.19.z and below,
-        # use content_view / lifecycle_environment as separate entities instead.
+        # precomputed by the module_ks_content fixture.
         content_view_environment_id=content.cvenv_id,
         architecture=content.arch,
         operatingsystem=content.os,
