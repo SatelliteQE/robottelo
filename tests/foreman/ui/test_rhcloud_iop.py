@@ -18,8 +18,9 @@ import pytest
 from selenium.common.exceptions import NoSuchElementException
 from wait_for import wait_for
 
+from pytest_fixtures.component.rh_cloud import sync_rhel_content, trigger_cve_sync
 from robottelo.config import settings
-from robottelo.constants import DEFAULT_LOC, OPENSSH_RECOMMENDATION
+from robottelo.constants import DEFAULT_LOC, OPENSSH_RECOMMENDATION, VULNERABLE_PACKAGES
 from robottelo.enums import NetworkType
 from robottelo.utils.datafactory import gen_string
 from robottelo.utils.io import get_report_data
@@ -27,6 +28,17 @@ from tests.foreman.api.test_rhcloud_inventory import common_assertion
 from tests.foreman.ui.test_rhcloud_insights import (
     create_insights_vulnerability as create_insights_recommendation,
 )
+
+
+@pytest.fixture(scope='module')
+def setup_content_for_iop(module_target_sat_insights, rhcloud_manifest_org, seed_mock_csaf_data):
+    """Fixture to sync RHEL content repos and trigger the CVE data sync."""
+    sync_rhel_content(
+        module_target_sat_insights,
+        rhcloud_manifest_org,
+        (settings.content_host.default_rhel_version,),
+    )
+    trigger_cve_sync(module_target_sat_insights, best_effort=True)
 
 
 def create_rbac_user(
@@ -589,9 +601,10 @@ def test_iop_recommendations_remediation_type_and_status(
 @pytest.mark.parametrize('module_target_sat_insights', [False], ids=['local'], indirect=True)
 def test_iop_insights_rbac_view_only_permissions(
     test_name,
-    rhel_insights_vm,
+    vulnerable_rhel_host,
     rhcloud_manifest_org,
     module_target_sat_insights,
+    setup_content_for_iop,
     default_location,
 ):
     """Verify that a user with view-only permissions can access Insights Recommendations
@@ -618,7 +631,7 @@ def test_iop_insights_rbac_view_only_permissions(
 
     :parametrized: yes
     """
-    CVE_ID = 'CVE-2018-10896'
+    CVE_ID = VULNERABLE_PACKAGES[vulnerable_rhel_host.os_version.major]['cves'][0]
     org_name = rhcloud_manifest_org.name
 
     # Create user with view-only permissions
@@ -635,14 +648,14 @@ def test_iop_insights_rbac_view_only_permissions(
     )
 
     # Prepare misconfigured machine and upload data to Insights
-    create_insights_recommendation(rhel_insights_vm)
+    create_insights_recommendation(vulnerable_rhel_host)
 
     # Log in as the view-only user
     with module_target_sat_insights.ui_session(test_name, user.login, user_password) as session:
         session.organization.select(org_name=org_name)
 
         # Verify that we can see the rule hit via insights-client
-        result = rhel_insights_vm.execute('insights-client --diagnosis')
+        result = vulnerable_rhel_host.execute('insights-client --diagnosis')
         assert result.status == 0
         assert 'OPENSSH_HARDENING_CONFIG_PERMS' in result.stdout
         result = session.recommendationstab.search(OPENSSH_RECOMMENDATION)
@@ -653,9 +666,8 @@ def test_iop_insights_rbac_view_only_permissions(
             session.recommendationstab.disable_recommendation(
                 recommendation_name=OPENSSH_RECOMMENDATION
             )
-        vulnerabilities = session.cloudvulnerability.read()
-        # Find the edited CVE in the list of vulnerabilities
-        assert CVE_ID in vulnerabilities[0]['CVE ID']
+        vulnerabilities = session.cloudvulnerability.read_cve(CVE_ID)
+        assert vulnerabilities is not None, f'CVE {CVE_ID} not found in vulnerabilities table'
         # Test Vulnerability without edit permissions
         with pytest.raises(NoSuchElementException):
             session.cloudvulnerability.edit_vulnerabilities(CVE_ID)
@@ -666,9 +678,10 @@ def test_iop_insights_rbac_view_only_permissions(
 @pytest.mark.parametrize('module_target_sat_insights', [False], ids=['local'], indirect=True)
 def test_iop_insights_rbac_edit_permissions(
     test_name,
-    rhel_insights_vm,
+    vulnerable_rhel_host,
     rhcloud_manifest_org,
     module_target_sat_insights,
+    setup_content_for_iop,
     default_location,
 ):
     """Verify that a user with edit permissions can access Insights Recommendations
@@ -696,7 +709,7 @@ def test_iop_insights_rbac_edit_permissions(
 
     :parametrized: yes
     """
-    CVE_ID = 'CVE-2018-10896'
+    CVE_ID = VULNERABLE_PACKAGES[vulnerable_rhel_host.os_version.major]['cves'][0]
     org_name = rhcloud_manifest_org.name
 
     # Create user with edit permissions
@@ -713,14 +726,14 @@ def test_iop_insights_rbac_edit_permissions(
     )
 
     # Prepare misconfigured machine and upload data to Insights
-    create_insights_recommendation(rhel_insights_vm)
+    create_insights_recommendation(vulnerable_rhel_host)
 
     # Log in as the user with edit permissions
     with module_target_sat_insights.ui_session(test_name, user.login, user_password) as session:
         session.organization.select(org_name=org_name)
 
         # Verify that we can see the rule hit via insights-client
-        result = rhel_insights_vm.execute('insights-client --diagnosis')
+        result = vulnerable_rhel_host.execute('insights-client --diagnosis')
         assert result.status == 0
         assert 'OPENSSH_HARDENING_CONFIG_PERMS' in result.stdout
         # Disable recommendation
