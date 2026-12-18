@@ -2827,6 +2827,60 @@ def test_repository_rpms_id_type(target_sat):
     assert 'integer' not in db_out
 
 
+def test_negative_publish_to_unauthorized_environment(
+    target_sat, content_view, module_org, module_lce, function_role_with_org, request
+):
+    """Check promotion permissions for every environment selected during publication.
+
+    :id: e21ca5b5-a6bd-44a7-9a6b-07cc137ac01d
+
+    :steps:
+        1. Allow a user to publish a content view and promote it to only one of two environments.
+        2. Publish and promote to the allowed environment.
+        3. Publish again with both environments selected.
+
+    :expectedresults: The first promotion succeeds. The second request returns HTTP 403.
+
+    :Verifies: SAT-54723
+    """
+    denied_lce = target_sat.api.LifecycleEnvironment(organization=module_org).create()
+    request.addfinalizer(denied_lce.delete)
+    request.addfinalizer(function_role_with_org.delete)
+    target_sat.api_factory.create_role_permissions(
+        function_role_with_org,
+        {
+            'Katello::ContentView': [
+                'view_content_views',
+                'publish_content_views',
+                'promote_or_remove_content_views',
+            ],
+            'Katello::KTEnvironment': ['view_lifecycle_environments'],
+        },
+    )
+    target_sat.api_factory.create_role_permissions(
+        function_role_with_org,
+        {'Katello::KTEnvironment': ['promote_or_remove_content_views_to_environments']},
+        search=f'name = "{module_lce.name}"',
+    )
+    password = gen_string('alphanumeric')
+    user = target_sat.api.User(
+        organization=[module_org], role=[function_role_with_org], password=password
+    ).create()
+    request.addfinalizer(user.delete)
+    user_cfg = user_nailgun_config(user.login, password)
+    user_cfg.url = target_sat.url
+    user_cv = target_sat.api.ContentView(id=content_view.id, server_config=user_cfg)
+
+    # Poll as admin so a 403 can only come from publishing, not from reading the task.
+    task = user_cv.publish(data={'environment_ids': [module_lce.id]}, synchronous=False)
+    target_sat.api.ForemanTask(id=task['id']).poll()
+    assert module_lce.id in [env.id for env in content_view.read().environment]
+
+    with pytest.raises(HTTPError) as exc:
+        user_cv.publish(data={'environment_ids': [module_lce.id, denied_lce.id]}, synchronous=False)
+    assert exc.value.response.status_code == 403
+
+
 def test_negative_readonly_user_actions(
     target_sat, content_view, module_org, module_lce, function_role_with_org
 ):
