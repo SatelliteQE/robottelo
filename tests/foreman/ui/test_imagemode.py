@@ -107,7 +107,7 @@ def test_bootc_host_details(target_sat, dummy_bootc_host, function_ak_with_cv, f
         )
 
 
-def test_bootc_rex_job(target_sat, bootc_host, function_ak_with_cv, function_org):
+def test_bootc_rex_job(target_sat, bootc_host, module_ak_with_cv, smart_proxy_module_org):
     """Run all bootc rex job (switch, upgrade, rollback, status) through Host Details UI
 
     :id: ef92a5f7-8cc7-4849-822c-90ea68b10554
@@ -118,11 +118,14 @@ def test_bootc_rex_job(target_sat, bootc_host, function_ak_with_cv, function_org
     """
     BOOTC_SWITCH_TARGET = "images.paas.redhat.com/bootc/rhel-bootc:latest-10.0"
     BOOTC_BASE_IMAGE = "localhost/tpl-bootc-rhel-10.0:latest"
-    assert bootc_host.register(function_org, None, function_ak_with_cv.name, target_sat).status == 0
+    assert (
+        bootc_host.register(smart_proxy_module_org, None, module_ak_with_cv.name, target_sat).status
+        == 0
+    )
     assert bootc_host.subscribed
 
     with target_sat.ui_session() as session:
-        session.organization.select(function_org.name)
+        session.organization.select(smart_proxy_module_org.name)
         # bootc status
         session.host_new.run_bootc_job(bootc_host.hostname, 'status')
         task_result = target_sat.wait_for_tasks(
