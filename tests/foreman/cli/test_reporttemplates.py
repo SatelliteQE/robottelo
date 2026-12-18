@@ -12,6 +12,7 @@
 """
 
 import csv
+from datetime import UTC, datetime
 import random
 
 from broker import Broker
@@ -558,6 +559,7 @@ def test_positive_available_errata_report_gzip(
     )
     assert result.status == 0, f'Failed to register host: {result.stderr}'
     assert rhel_contenthost.subscribed
+    action_start = int(datetime.now(UTC).timestamp())
     assert rhel_contenthost.execute(f'yum install -y {FAKE_1_CUSTOM_PACKAGE}').status == 0
     assert rhel_contenthost.execute(f'rpm -q {FAKE_1_CUSTOM_PACKAGE}').status == 0
 
@@ -587,6 +589,10 @@ def test_positive_available_errata_report_gzip(
         )
         assert dl.status == 0
 
+    target_sat.api_factory.wait_for_errata_applicability_task(
+        host_id=rhel_contenthost.nailgun_host.id,
+        from_when=action_start,
+    )
     # Explicit --gzip flag forces compression
     schedule_and_download({'gzip': 1})
     file_check = target_sat.execute(f'file {report_path}')
