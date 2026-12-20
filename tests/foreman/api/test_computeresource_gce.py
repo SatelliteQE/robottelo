@@ -201,6 +201,7 @@ class TestGCEHostProvisioningTestCase:
 
         Later in tests this host will be used to perform assertions
         """
+        sat_gce.provisioning_ssh_jump_host()
         host = sat_gce.api.Host(
             architecture=sat_gce_default_architecture,
             compute_attributes=self.compute_attrs,
