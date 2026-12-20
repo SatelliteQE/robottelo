@@ -19,14 +19,6 @@ import pytest
 import requests
 
 from robottelo.config import settings
-from robottelo.constants import (
-    FOREMAN_TEMPLATE_IMPORT_API_URL,
-    FOREMAN_TEMPLATE_IMPORT_URL,
-    FOREMAN_TEMPLATE_ROOT_DIR,
-    FOREMAN_TEMPLATE_TEST_TEMPLATE,
-    FOREMAN_TEMPLATES_IMPORT_COUNT,
-    FOREMAN_TEMPLATES_NOT_IMPORTED_COUNT,
-)
 from robottelo.logging import logger
 
 pytestmark = pytest.mark.foreman_installer
@@ -54,7 +46,7 @@ class TestTemplateSyncTestCase:
 
         """
         # Check all Downloadable templates exists
-        if requests.get(FOREMAN_TEMPLATE_IMPORT_URL).status_code != 200:
+        if requests.get(settings.FOREMAN_TEMPLATE.IMPORT_URL).status_code != 200:
             pytest.fail('The foreman templates git url is not accessible')
 
         # Download the Test Template in test running folder
@@ -64,7 +56,7 @@ class TestTemplateSyncTestCase:
             else ""
         )
         module_target_sat.execute(
-            f'[ -f example_template.erb ] || wget {proxy_options} {FOREMAN_TEMPLATE_TEST_TEMPLATE}'
+            f'[ -f example_template.erb ] || wget {proxy_options} {settings.FOREMAN_TEMPLATE.TEST_TEMPLATE}'
         )
 
     def test_positive_import_filtered_templates_from_git(
@@ -95,7 +87,7 @@ class TestTemplateSyncTestCase:
         prefix = gen_string('alpha')
         filtered_imported_templates = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'automation',
                 'filter': 'robottelo',
                 'organization_ids': [module_org.id],
@@ -167,7 +159,7 @@ class TestTemplateSyncTestCase:
         prefix = gen_string('alpha')
         filtered_imported_templates = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'automation',
                 'filter': 'robottelo',
                 'organization_ids': [module_org.id],
@@ -179,9 +171,9 @@ class TestTemplateSyncTestCase:
             template['imported'] for template in filtered_imported_templates['message']['templates']
         ].count(False)
         exp_not_imported_count = (
-            FOREMAN_TEMPLATES_NOT_IMPORTED_COUNT["PUPPET_ENABLED"]
+            settings.FOREMAN_TEMPLATE.NOT_IMPORTED_COUNT["PUPPET_ENABLED"]
             if "puppet" in module_target_sat.get_features()
-            else FOREMAN_TEMPLATES_NOT_IMPORTED_COUNT["PUPPET_DISABLED"]
+            else settings.FOREMAN_TEMPLATE.NOT_IMPORTED_COUNT["PUPPET_DISABLED"]
         )
         assert not_imported_count == exp_not_imported_count
         ptemplates = module_target_sat.api.ProvisioningTemplate().search(
@@ -218,7 +210,7 @@ class TestTemplateSyncTestCase:
         api_template = parametrized_puppet_sat['sat'].api.Template()
         filtered_imported_templates = api_template.imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'automation',
                 'dirname': 'import/job_templates/',
                 'filter': 'jenkins Start OpenSCAP scans',
@@ -391,7 +383,7 @@ class TestTemplateSyncTestCase:
         prefix = gen_string('alpha')
         filtered_imported_templates = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'automation',
                 'dirname': 'import/report_templates',
                 'organization_ids': [module_org.id],
@@ -429,7 +421,7 @@ class TestTemplateSyncTestCase:
         dir_name, dir_path = create_import_export_local_dir
         exported_temps = target_sat.api.Template().exports(
             data={
-                'repo': FOREMAN_TEMPLATE_ROOT_DIR,
+                'repo': settings.FOREMAN_TEMPLATE.ROOT_DIR,
                 'dirname': dir_name,
                 'organization_ids': [module_org.id],
                 'filter': 'ansible',
@@ -578,7 +570,7 @@ class TestTemplateSyncTestCase:
         prefix = gen_string('alpha')
         templates = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'master',
                 'filter': 'robottelo',
                 'organization_ids': [module_org.id],
@@ -943,7 +935,7 @@ class TestTemplateSyncTestCase:
         prefix = gen_string('alpha')
         imported_templates = target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'automation',
                 'organization_ids': [module_org.id],
                 'prefix': prefix,
@@ -954,9 +946,9 @@ class TestTemplateSyncTestCase:
             template['imported'] for template in imported_templates['message']['templates']
         ].count(True)
         exp_count = (
-            FOREMAN_TEMPLATES_IMPORT_COUNT["PUPPET_ENABLED"]
+            settings.FOREMAN_TEMPLATE.IMPORT_COUNT["PUPPET_ENABLED"]
             if "puppet" in target_sat.get_features()
-            else FOREMAN_TEMPLATES_IMPORT_COUNT["PUPPET_DISABLED"]
+            else settings.FOREMAN_TEMPLATE.IMPORT_COUNT["PUPPET_DISABLED"]
         )
         assert imported_count == exp_count  # Total Count
         # Export some filtered templates to local dir
@@ -997,7 +989,7 @@ class TestTemplateSyncTestCase:
         """
         target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'master',
                 'organization_ids': [module_org.id],
                 'filter': 'empty',
@@ -1032,7 +1024,7 @@ class TestTemplateSyncTestCase:
         """
         target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'master',
                 'organization_ids': [module_org.id],
                 'filter': 'empty',
@@ -1187,14 +1179,14 @@ class TestTemplateSyncTestCase:
         """
         output = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'master',
                 'organization_ids': [module_org.id],
                 'filter': '',
             }
         )
         res = requests.get(
-            url=f"{FOREMAN_TEMPLATE_IMPORT_API_URL}/git/trees/master",
+            url=f"{settings.FOREMAN_TEMPLATE.IMPORT_API_URL}/git/trees/master",
             headers={'Authorization': f'token {settings.git.github_token}'},
             params={'recursive': True},
         )
@@ -1219,7 +1211,7 @@ class TestTemplateSyncTestCase:
         # import template with lock
         output = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'locked',
                 'organization_ids': [module_org.id],
                 'dirname': 'locked',
@@ -1231,7 +1223,7 @@ class TestTemplateSyncTestCase:
         # try to import same template with changed content
         output = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'locked',
                 'organization_ids': [module_org.id],
                 'dirname': 'after_lock',
@@ -1240,7 +1232,7 @@ class TestTemplateSyncTestCase:
         # assert content wasn't changed
         assert not output['message']['templates'][0]['imported']
         res = requests.get(
-            url=f"{FOREMAN_TEMPLATE_IMPORT_API_URL}/contents/locked/robottelo_locked.erb",
+            url=f"{settings.FOREMAN_TEMPLATE.IMPORT_API_URL}/contents/locked/robottelo_locked.erb",
             headers={'Authorization': f'token {settings.git.github_token}'},
             params={'ref': 'locked'},
         )
@@ -1267,7 +1259,7 @@ class TestTemplateSyncTestCase:
         # import template with lock
         output = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'locked',
                 'organization_ids': [module_org.id],
                 'dirname': 'locked',
@@ -1279,7 +1271,7 @@ class TestTemplateSyncTestCase:
         # force import same template with changed content
         output = module_target_sat.api.Template().imports(
             data={
-                'repo': FOREMAN_TEMPLATE_IMPORT_URL,
+                'repo': settings.FOREMAN_TEMPLATE.IMPORT_URL,
                 'branch': 'locked',
                 'organization_ids': [module_org.id],
                 'dirname': 'after_lock',
@@ -1290,7 +1282,7 @@ class TestTemplateSyncTestCase:
         assert output['message']['templates'][0]['imported']
         assert output['message']['templates'][0]['changed']
         res = requests.get(
-            url=f"{FOREMAN_TEMPLATE_IMPORT_API_URL}/contents/after_lock/robottelo_locked.erb",
+            url=f"{settings.FOREMAN_TEMPLATE.IMPORT_API_URL}/contents/after_lock/robottelo_locked.erb",
             headers={'Authorization': f'token {settings.git.github_token}'},
             params={'ref': 'locked'},
         )
