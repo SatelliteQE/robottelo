@@ -484,8 +484,10 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
                 'operating_system.media_content.synced_content': content.ksrepo.label,
             },
         )
-        # Reopen the child: repository persists and content settings remain inherited
-        saved = session.hostgroup.read(child_title)
+        # Reopen the child: repository persists and content settings remain inherited.
+        # Read only the tabs we assert against — the Host Group tab may contain
+        # Puppet-only fields that are absent on Satellites built without Puppet.
+        saved = session.hostgroup.read(child_title, widget_names=['operating_system', 'host_group'])
         assert saved['operating_system']['media_content']['synced_content'] == content.ksrepo.label
         assert cve in f"{saved['host_group']['lce']}/{saved['host_group']['content_view']}"
 
