@@ -484,8 +484,10 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
                 'operating_system.media_content.synced_content': content.ksrepo.label,
             },
         )
-        # Reopen the child: repository persists and content settings remain inherited
-        saved = session.hostgroup.read(child_title)
+        # Reopen the child: repository persists and content settings remain inherited.
+        # Read only the tabs we assert against — the Host Group tab may contain
+        # Puppet-only fields that are absent on Satellites built without Puppet.
+        saved = session.hostgroup.read(child_title, widget_names=['operating_system', 'host_group'])
         assert saved['operating_system']['media_content']['synced_content'] == content.ksrepo.label
         assert cve in f"{saved['host_group']['lce']}/{saved['host_group']['content_view']}"
 
@@ -497,8 +499,10 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
     child_api = sat.api.HostGroup().search(query={'search': f'name={child_name}'})[0]
     child_json = child_api.read_json()
     child_read = child_api.read()
-    assert child_read.content_view is None
-    assert child_read.lifecycle_environment is None
+    # On the 6.19.z build the hostgroups API resolves content settings through hostgroup
+    # ancestry: inherited values are reported as the parent's, not null.
+    assert child_read.content_view.id == content.cv.id
+    assert child_read.lifecycle_environment.id == content.lce.id
     assert child_read.content_source is None
     child_ksrepo = sat.api.Repository(id=child_json['kickstart_repository_id']).read()
     assert child_ksrepo.name == content.ksrepo.name

@@ -46,27 +46,58 @@ def module_ks_content(request, module_target_sat, module_sca_manifest_org):
         lce = created.get('lce')
         cv = created.get('cv')
 
-        if lce is not None:
+        # Delete host groups in this fixture's org, deepest (most nested) first.
+        # A nested child inherits its LCE, so a 'lifecycle_environment =' search
+        # would only find the parent and deleting it would fail with 409.
+        if org is not None:
             try:
-                for hg in sat.api.HostGroup().search(
-                    query={'search': f'lifecycle_environment = {lce.name}'}
-                ):
-                    try:
-                        hg.delete()
-                    except HTTPError:
-                        logger.exception('Failed to delete hostgroup in teardown')
+                hostgroups = sat.api.HostGroup().search(
+                    query={'search': f'organization = {org.name}'}
+                )
             except HTTPError:
                 logger.exception('Failed to search hostgroups in teardown')
+                hostgroups = []
+
+            def _depth(hg):
+                title = getattr(hg, 'title', None)
+                if title:
+                    return title.count('/')
+                # older nailgun releases don't parse 'title'; read raw JSON instead
+                try:
+                    ancestry = hg.read_json().get('ancestry') or ''
+                    return len([part for part in ancestry.split('/') if part])
+                except Exception:  # noqa: BLE001
+                    return 0
+
+            for hg in sorted(hostgroups, key=_depth, reverse=True):
+                try:
+                    hg.delete()
+                except HTTPError:
+                    logger.exception('Failed to delete hostgroup in teardown')
 
         if cv is not None:
             try:
-                for version in cv.read().version:
-                    try:
-                        version.delete()
-                    except HTTPError:
-                        logger.exception('Failed to delete content view version in teardown')
+                versions = cv.read().version
             except HTTPError:
                 logger.exception('Failed to read content view version list in teardown')
+                versions = []
+            # A content view version cannot be deleted while it is in environments.
+            # Remove the content view from each of its environments first.
+            try:
+                environments = cv.read_json().get('environments', [])
+            except HTTPError:
+                logger.exception('Failed to read content view environments in teardown')
+                environments = []
+            for env in environments:
+                try:
+                    cv.delete_from_environment(env['id'])
+                except Exception:
+                    logger.exception('Failed to remove content view from environment in teardown')
+            for version in versions:
+                try:
+                    version.delete()
+                except HTTPError:
+                    logger.exception('Failed to delete content view version in teardown')
 
         if cv is not None:
             try:
