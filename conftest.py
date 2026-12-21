@@ -9,8 +9,8 @@ pytest_plugins = [
     'pytest_plugins.fixture_markers',
     'pytest_plugins.infra_dependent_markers',
     'pytest_plugins.issue_handlers',
-    # Temporary: skip UI tests while SAT-46590 is open.
-    'pytest_plugins.skip_ui_sat_46590',
+    # Temporary: skip UI tests while widgetastic uses non-PF6 aware version.
+    'pytest_plugins.skip_ui_sat_pf6_widgetastic',
     'pytest_plugins.logging_hooks',
     'pytest_plugins.manual_skipped',
     'pytest_plugins.marker_deselection',
