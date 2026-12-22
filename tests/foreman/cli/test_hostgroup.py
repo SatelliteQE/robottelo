@@ -12,7 +12,7 @@
 
 """
 
-from fauxfactory import gen_integer
+from fauxfactory import gen_integer, gen_string
 import pytest
 
 from robottelo.config import settings
@@ -421,3 +421,104 @@ def test_positive_nested_hostgroup_info():
         nested hostgroups.
     """
     pass
+
+
+def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
+    module_target_sat, module_ks_content
+):
+    """A nested host group that inherits its content view, lifecycle environment and
+    content source from its parent can be assigned a matching kickstart repository via
+    hammer, both at create time and via update.
+
+    :id: 37cb16c1-5e92-4022-85d4-aff3d03185af
+
+    :steps:
+
+        1. Create a parent host group with explicit content source, content view,
+           lifecycle environment, architecture, operating system and kickstart
+           repository.
+        2. Create a child host group under the parent, omitting content-view-environment
+           and content-source so they are inherited, and explicitly assign the same
+           kickstart repository.
+        3. Create a second, fully inherited child (no kickstart repository) and then
+           update it to explicitly assign the matching kickstart repository, still
+           omitting the content settings.
+        4. Read both children back and confirm the repository persisted while content
+           view, lifecycle environment and content source remain inherited (the child's
+           own records leave them unset).
+
+    :expectedresults: Both children save successfully with the explicit kickstart
+        repository while their content settings stay inherited from the parent.
+
+    :Verifies: SAT-54090
+
+    :customerscenario: true
+
+    """
+    content = module_ks_content
+    sat = module_target_sat
+    # Parent host group with all content settings explicitly configured
+    parent = sat.cli_factory.hostgroup(
+        {
+            'name': gen_string('alpha'),
+            'organization-ids': content.org.id,
+            'content-source-id': content.content_source.id,
+            'content-view': content.cv.name,
+            'lifecycle-environment-id': content.lce.id,
+            'architecture-id': content.arch.id,
+            'operatingsystem-id': content.os.id,
+            'kickstart-repository-id': content.ksrepo.id,
+        }
+    )
+    assert parent['content-view']['name'] == content.cv.name
+    assert parent['lifecycle-environment']['name'] == content.lce.name
+
+    # Child created with inherited content settings + explicit kickstart repository.
+    # Omitting content-view and lifecycle-environment-id forces inheritance.
+    child_create = sat.cli.HostGroup.create(
+        {
+            'name': gen_string('alpha'),
+            'parent-id': parent['id'],
+            'organization-ids': content.org.id,
+            'architecture-id': content.arch.id,
+            'operatingsystem-id': content.os.id,
+            'kickstart-repository-id': content.ksrepo.id,
+        }
+    )
+    child_ksrepo = sat.api.Repository(id=child_create['kickstart-repository']['id']).read()
+    assert child_ksrepo.name == content.ksrepo.name
+
+    # Fully inherited child first, then update to assign the kickstart repository
+    child_update = sat.cli.HostGroup.create(
+        {
+            'name': gen_string('alpha'),
+            'parent-id': parent['id'],
+            'organization-ids': content.org.id,
+            'architecture-id': content.arch.id,
+            'operatingsystem-id': content.os.id,
+        }
+    )
+    sat.cli.HostGroup.update(
+        {'id': child_update['id'], 'kickstart-repository-id': content.ksrepo.id}
+    )
+    updated = sat.cli.HostGroup.info({'id': child_update['id']})
+    updated_ksrepo = sat.api.Repository(id=updated['kickstart-repository']['id']).read()
+    assert updated_ksrepo.name == content.ksrepo.name
+
+    # The children must still inherit content settings rather than hold explicit values.
+    # The API returns null for a child's own content fields when they are inherited.
+    child_create_api = sat.api.HostGroup(id=child_create['id']).read()
+    assert child_create_api.content_view is None
+    assert child_create_api.lifecycle_environment is None
+    assert child_create_api.content_source is None
+    child_create_json = sat.api.HostGroup(id=child_create['id']).read_json()
+    child_create_ksrepo = sat.api.Repository(id=child_create_json['kickstart_repository_id']).read()
+    assert child_create_ksrepo.name == content.ksrepo.name
+
+    child_update_api = sat.api.HostGroup(id=child_update['id']).read()
+    assert child_update_api.content_view is None
+    assert child_update_api.lifecycle_environment is None
+    assert child_update_api.content_source is None
+    child_update_json = sat.api.HostGroup(id=child_update['id']).read_json()
+    child_update_ksrepo = sat.api.Repository(id=child_update_json['kickstart_repository_id']).read()
+    assert child_update_ksrepo.name == content.ksrepo.name
