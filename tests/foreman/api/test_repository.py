@@ -502,12 +502,18 @@ class TestRepository:
         :parametrized: yes
 
         :expectedresults: Repositories that do not support download policy are not created with
-            on_demand download policy
+            on_demand download policy. The API returns HTTP 422 with a download_policy
+            validation error for the requested content type.
 
         :CaseImportance: Critical
         """
-        with pytest.raises(HTTPError):
+        with pytest.raises(HTTPError) as error:
             target_sat.api.Repository(**repo_options).create()
+        assert error.value.response.status_code == 422
+        expected_error = (
+            f'Cannot set attribute download_policy for content type {repo_options["content_type"]}'
+        )
+        assert expected_error in error.value.response.text
 
     @pytest.mark.parametrize(
         'repo_options',
