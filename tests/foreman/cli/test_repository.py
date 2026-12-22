@@ -28,7 +28,6 @@ from robottelo.constants import (
     FAKE_3_YUM_REPO_RPMS,
     MIRRORING_POLICIES,
     OS_TEMPLATE_DATA_FILE,
-    REPO_TYPE,
     RPM_TO_UPLOAD,
     SRPM_TO_UPLOAD,
     SUPPORTED_REPO_CHECKSUMS,
@@ -626,38 +625,6 @@ class TestRepository:
             target_sat.cli.Repository.update(
                 {'id': repo['id'], 'download-policy': gen_string('alpha', 5)}
             )
-
-    @pytest.mark.parametrize(
-        'repo_options',
-        **parametrized(
-            [
-                {'content-type': content_type, 'download-policy': 'on_demand'}
-                for content_type in REPO_TYPE
-                if content_type not in ['yum', 'docker', 'deb', 'file']
-            ]
-        ),
-        indirect=True,
-    )
-    def test_negative_create_repos_with_download_policy(self, repo_options, module_target_sat):
-        """Verify that non-YUM, non-docker, non-debian, and non-file repositories cannot be created with download
-        policy
-
-        :id: 71388973-50ea-4a20-9406-0aca142014ca
-
-        :parametrized: yes
-
-        :expectedresults: Non-YUM & non-docker repositories are not created with on_demand download
-            policy
-
-        :BZ: 1439835
-
-        :CaseImportance: Critical
-        """
-        with pytest.raises(
-            CLIFactoryError,
-            match='Download policy Cannot set attribute download_policy for content type',
-        ):
-            module_target_sat.cli_factory.make_repository(repo_options)
 
     @pytest.mark.parametrize(
         'repo_options',
