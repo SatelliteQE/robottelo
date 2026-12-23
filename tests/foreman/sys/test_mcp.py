@@ -12,12 +12,12 @@
 
 """
 
-from datetime import UTC, datetime
 from urllib.parse import quote
 
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 import pytest
+from wait_for import wait_for
 
 from robottelo.config import settings
 from robottelo.constants import FAKE_9_YUM_UPDATED_PACKAGES
@@ -268,15 +268,17 @@ async def test_host_incremental_update(
         )
         # enable repository on the host to have the new erratum applicable
         repo_label = f'{function_org.label}_{repo.product.read().label}_{repo.label}'
-        repo_enable_time = (
-            datetime.now(UTC).replace(microsecond=0).strftime('%Y-%m-%d %H:%M:%S UTC')
-        )
         cmd = incupd_host.execute(f'subscription-manager repos --enable {repo_label}')
         assert cmd.status == 0, f'Failed to enable repository {repo_label} on host: {cmd.stderr}'
-        # wait for applicability generation for the host to complete
-        sat.wait_for_tasks(
-            f'action = "Bulk generate applicability for host {incupd_host.hostname}" '
-            f'and started_at > "{repo_enable_time}"'
+        # wait for the erratum to become installable on the host
+        erratum_search = f'installable_errata = {settings.repos.yum_9.errata[2]}'
+        wait_for(
+            lambda: (
+                incupd_host.hostname
+                in [host.name for host in sat.api.Host().search(query={'search': erratum_search})]
+            ),
+            timeout=300,
+            delay=5,
         )
         # find applicable hosts for the erratum using MCP
         result = await client.call_tool(

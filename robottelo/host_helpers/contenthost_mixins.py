@@ -4,6 +4,8 @@ from functools import cached_property
 import json
 from tempfile import NamedTemporaryFile
 
+from wait_for import wait_for
+
 from robottelo import constants
 from robottelo.config import robottelo_tmp_dir, settings
 from robottelo.logging import logger
@@ -184,6 +186,21 @@ class HostInfo:
         """return the applicable package count for a host"""
         self.run('subscription-manager repos')
         return self.nailgun_host.read().content_facet_attributes['applicable_package_count']
+
+    def wait_for_applicability(self, condition, timeout=300, delay=5):
+        """Wait until ``condition`` holds for the host's content facet attributes, such as
+        ``applicable_package_count`` and ``errata_counts``. Polls only Satellite, so it doesn't
+        connect to the host on each attempt.
+
+        :param condition: callable taking the content facet attributes dict, returning a bool
+        """
+        self.run('subscription-manager repos')
+        host = self.nailgun_host
+        wait_for(
+            lambda: condition(host.read().content_facet_attributes),
+            timeout=timeout,
+            delay=delay,
+        )
 
 
 class SystemFacts:

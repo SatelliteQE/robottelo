@@ -74,6 +74,17 @@ def _generate_errata_applicability(hostname, module_target_sat):
     host.errata_applicability(synchronous=False)
 
 
+def wait_for_errata_counts(host, **expected):
+    """Wait until the host's applicable errata counts by type, such as ``security=3``, are as
+    expected"""
+    host.wait_for_applicability(
+        lambda facet: (
+            {errata_type: facet['errata_counts'][errata_type] for errata_type in expected}
+            == expected
+        )
+    )
+
+
 def _set_setting_value(setting_entity, value):
     """Set setting value.
 
@@ -355,10 +366,7 @@ def test_end_to_end(
     )
     # recalculate and assert app errata, after installing outdated pkg
     assert client.execute('subscription-manager repos').status == 0
-    applicable_errata = client.applicable_errata_count
-    assert applicable_errata == 1, (
-        f'Expected 1 applicable errata: {CUSTOM_REPO_ERRATA_ID}, after setup. Got {applicable_errata}'
-    )
+    client.wait_for_applicability(lambda facet: facet['errata_counts']['total'] == 1)
 
     with session:
         # keep timestamp as datetime obj, so we can subtract later.
@@ -443,9 +451,7 @@ def test_end_to_end(
         assert task_status['result'] == 'success', (
             f'Errata Installation task failed:\n{task_status}'
         )
-        assert client.applicable_errata_count == 0, (
-            f'Unexpected applicable errata found after install of {CUSTOM_REPO_ERRATA_ID}.'
-        )
+        client.wait_for_applicability(lambda facet: facet['errata_counts']['total'] == 0)
         # UTC timing for install task and session
         install_start = parser.parse(task_status['started_at'])
         install_end = parser.parse(task_status['ended_at'])
@@ -453,22 +459,6 @@ def test_end_to_end(
         #   duration since start of session did not exceed 10 minutes.
         assert (install_end - install_start).total_seconds() <= 60
         assert (install_end - timestamp_start).total_seconds() <= 600
-        # Find bulk generate applicability task
-        results = module_target_sat.wait_for_tasks(
-            search_query=(f'Bulk generate applicability for host {hostname}'),
-            search_rate=2,
-            max_tries=60,
-        )
-        results.sort(key=lambda res: res.id)
-        task_status = module_target_sat.api.ForemanTask(id=results[-1].id).poll()
-        assert task_status['result'] == 'success', (
-            f'Bulk Generate Errata Applicability task failed:\n{task_status}'
-        )
-        # UTC timing for generate applicability task
-        bulk_gen_start = parser.parse(task_status['started_at'])
-        bulk_gen_end = parser.parse(task_status['ended_at'])
-        assert (bulk_gen_start - install_end).total_seconds() <= 30
-        assert (bulk_gen_end - bulk_gen_start).total_seconds() <= 60
 
         # Errata should still be visible on satellite, but not on contenthost
         assert session.errata.read(CUSTOM_REPO_ERRATA_ID)
@@ -565,6 +555,10 @@ def test_host_content_errata_tab_pagination(
     # Install all YUM 3 packages
     pkgs = ' '.join(FAKE_3_YUM_OUTDATED_PACKAGES)
     assert registered_contenthost.execute(f'yum install -y {pkgs}').status == 0
+    # at least the 28 errata from fake repo become applicable
+    registered_contenthost.wait_for_applicability(
+        lambda facet: facet['errata_counts']['total'] >= 28
+    )
 
     with session:
         session.location.select(loc_name=DEFAULT_LOC)
@@ -611,21 +605,10 @@ def test_host_content_errata_tab_pagination(
         assert task.result == 'success'
         assert 'host' in task.input
         assert registered_contenthost.nailgun_host.id == task.input['host']['id']
-        # find bulk applicability task and status
-        status = module_target_sat.wait_for_tasks(
-            search_query=(
-                f'Bulk generate applicability for host {_chost_name} and result != pending'
-            ),
-            search_rate=2,
-            max_tries=60,
-        )
-        assert len(status) >= 1
-        task = status[0]
-        assert task.result == 'success'
-        assert 'host_ids' in task.input
-        assert registered_contenthost.nailgun_host.id in task.input['host_ids']
         # applicable errata is now one less
-        assert registered_contenthost.applicable_errata_count == _prior_app_count - 1
+        registered_contenthost.wait_for_applicability(
+            lambda facet: facet['errata_counts']['total'] == _prior_app_count - 1
+        )
         # wait for the tab to load with updated pagination, sat may be slow, timeout 30s.
         # lambda: read is not the same as prior pagination read, and is also not empty {}.
         _invalid_pagination = ({}, _prior_pagination)
@@ -661,21 +644,10 @@ def test_host_content_errata_tab_pagination(
         assert task.result == 'success'
         assert 'host' in task.input
         assert registered_contenthost.nailgun_host.id == task.input['host']['id']
-        # find bulk applicability task and status
-        status = module_target_sat.wait_for_tasks(
-            search_query=(
-                f'Bulk generate applicability for host {_chost_name} and result != pending'
-            ),
-            search_rate=2,
-            max_tries=60,
-        )
-        assert len(status) >= 1
-        task = status[0]
-        assert task.result == 'success'
-        assert 'host_ids' in task.input
-        assert registered_contenthost.nailgun_host.id in task.input['host_ids']
         # check there are no applicable errata left for Chost
-        assert registered_contenthost.applicable_errata_count == 0
+        registered_contenthost.wait_for_applicability(
+            lambda facet: facet['errata_counts']['total'] == 0
+        )
         # The errata table is not present when empty, it should not be paginated.
         _items = -1
         _ex_raised = False
@@ -900,11 +872,14 @@ def test_positive_apply_for_all_hosts(
             assert client.execute(f'yum install -y {pkgs}').status == 0
             # update and check applicability
             assert client.execute('subscription-manager repos').status == 0
-            assert client.applicable_errata_count > 0
-            assert client.applicable_package_count > 0
+            client.wait_for_applicability(
+                lambda facet: (
+                    facet['errata_counts']['total'] > 0 and facet['applicable_package_count'] > 0
+                )
+            )
 
         with session:
-            # possible in-progress applicability task(s), 60s margin
+            # 60s margin of safety for the task searches below
             timestamp = (datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=60)).strftime(
                 TIMESTAMP_FMT
             )
@@ -938,15 +913,6 @@ def test_positive_apply_for_all_hosts(
                 max_tries=20,
             )
             assert len(install_tasks) == num_hosts
-            # find bulk generate applicability task, and subtask for each host
-            applicability_tasks = target_sat.wait_for_tasks(
-                search_query=(
-                    f'Bulk generate applicability for hosts and started_at >= "{timestamp}"'
-                ),
-                search_rate=10,
-                max_tries=30,
-            )
-            assert len(applicability_tasks) > 0
             # found updated kangaroo package in each host
             updated_version = '0.2-1.noarch'
             for client in hosts:
@@ -1181,8 +1147,11 @@ def test_positive_host_content_library(
     assert client.applicable_errata_count == 0
     assert client.execute(f'yum install -y {FAKE_1_CUSTOM_PACKAGE}').status == 0
     assert client.execute('subscription-manager repos').status == 0
-    assert client.applicable_errata_count == 1
-    assert client.applicable_package_count == 1
+    client.wait_for_applicability(
+        lambda facet: (
+            facet['errata_counts']['total'] == 1 and facet['applicable_package_count'] == 1
+        )
+    )
 
     with session:
         session.location.select(loc_name=DEFAULT_LOC)
@@ -1224,24 +1193,14 @@ def test_positive_errata_search_type(
     :BZ: 1653293
     """
     vm = registered_contenthost
-    hostname = vm.hostname
     pkgs = ' '.join(FAKE_9_YUM_OUTDATED_PACKAGES)
-    install_timestamp = (datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=1)).strftime(
-        TIMESTAMP_FMT
-    )
     assert vm.execute(f'yum install -y {pkgs}').status == 0
     assert vm.execute('subscription-manager repos').status == 0
-    applicability_tasks = module_target_sat.wait_for_tasks(
-        search_query=(
-            f'Bulk generate applicability for host {hostname}'
-            f' and started_at >= "{install_timestamp}"'
-        ),
-        search_rate=2,
-        max_tries=60,
-    )
-    assert len(applicability_tasks) > 0, (
-        'No Errata applicability task(s) found after successful yum install.'
-        f' Expected at least one task for registered host: {hostname}'
+    wait_for_errata_counts(
+        vm,
+        security=FAKE_9_YUM_SECURITY_ERRATUM_COUNT,
+        bugfix=FAKE_10_YUM_BUGFIX_ERRATUM_COUNT,
+        enhancement=FAKE_11_YUM_ENHANCEMENT_ERRATUM_COUNT,
     )
 
     with session:
@@ -1349,7 +1308,7 @@ def test_positive_show_count_on_host_pages(session, module_org, registered_conte
         pkgs = ' '.join(FAKE_9_YUM_OUTDATED_PACKAGES)
         assert vm.execute(f'yum install -y {pkgs}').status == 0
         assert vm.execute('subscription-manager repos').status == 0
-        assert vm.applicable_errata_count == 5
+        vm.wait_for_applicability(lambda facet: facet['errata_counts']['total'] == 5)
 
         # new host UI (errata tab)
         new_host_values = session.host_new.search(hostname)
@@ -1411,29 +1370,11 @@ def test_positive_check_errata_counts_by_type_on_host_details_page(
         assert int(len(read_errata['Content']['Errata']['pagination'])) == 0
 
         pkgs = ' '.join(FAKE_9_YUM_OUTDATED_PACKAGES)
-        install_timestamp = (
-            datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=1)
-        ).strftime(TIMESTAMP_FMT)
         assert vm.execute(f'yum install -y {pkgs}').status == 0
         assert vm.execute('subscription-manager repos').status == 0
-
-        # applicability task(s) found and succeed
-        applicability_tasks = module_target_sat.wait_for_tasks(
-            search_query=(
-                f'Bulk generate applicability for host {hostname}'
-                f' and started_at >= "{install_timestamp}"'
-            ),
-            search_rate=2,
-            max_tries=60,
+        wait_for_errata_counts(
+            vm, security=FAKE_9_YUM_SECURITY_ERRATUM_COUNT, bugfix=1, enhancement=1
         )
-        assert len(applicability_tasks) > 0, (
-            'No Errata applicability task(s) found after successful yum install.'
-            ' Expected at least one task invoked automatically,'
-            f' for registered host: {hostname}'
-        )
-        for task in applicability_tasks:
-            assert (result := module_target_sat.api.ForemanTask(id=task.id).poll())
-            assert result['result'] == 'success'
 
         # find newly applicable errata counts by type
         session.browser.refresh()
@@ -1533,23 +1474,8 @@ def test_positive_filtered_errata_status_installable_param(
             assert expected_values[key] in actual_values[key], 'Expected text not found'
         property_value = 'Yes'
         session.settings.update(f'name = {setting_update.name}', property_value)
-        install_timestamp = (
-            datetime.now(UTC).replace(microsecond=0) - timedelta(seconds=1)
-        ).strftime(TIMESTAMP_FMT)
         assert client.execute(f'yum install -y {FAKE_9_YUM_OUTDATED_PACKAGES[1]}').status == 0
-        assert client.execute('subscription-manager repos').status == 0
-        applicability_tasks = module_target_sat.wait_for_tasks(
-            search_query=(
-                f'Bulk generate applicability for host {client.hostname}'
-                f' and started_at >= "{install_timestamp}"'
-            ),
-            search_rate=2,
-            max_tries=60,
-        )
-        assert len(applicability_tasks) > 0, (
-            'No Errata applicability task(s) found after successful yum install.'
-            f' Expected at least one task for registered host: {client.hostname}'
-        )
+        client.wait_for_applicability(lambda facet: facet['errata_counts']['security'] > 0)
         expected_values = {
             'Status': 'Error',
             'Errata': 'Security errata installable',
