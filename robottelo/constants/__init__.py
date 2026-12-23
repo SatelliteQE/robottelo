@@ -2214,14 +2214,14 @@ AUDIENCE_MAPPER = {
     "config": {
         "access.token.claim": "true",
         "id.token.claim": "false",
-        "included.client.audience": "{rhsso_host}-foreman-openidc",
+        "included.client.audience": "{sso_host}-foreman-openidc",
     },
     "name": "satellite-mapper",
     "protocol": "openid-connect",
     "protocolMapper": "oidc-audience-mapper",
 }
 
-RHSSO_NEW_USER = {
+RHBK_NEW_USER = {
     "email": "test_user@example.com",
     "emailVerified": "true",
     "enabled": "true",
@@ -2230,13 +2230,13 @@ RHSSO_NEW_USER = {
     "username": "random_name",
 }
 
-RHSSO_USER_UPDATE = {'realm': "realm_name", "userId": "user_id"}
+RHBK_USER_UPDATE = {'realm': "realm_name", "userId": "user_id"}
 
-RHSSO_NEW_GROUP = {
+RHBK_NEW_GROUP = {
     "name": "group_name",
 }
 
-RHSSO_RESET_PASSWORD = {"temporary": "false", "type": "password", "value": ""}
+RHBK_RESET_PASSWORD = {"temporary": "false", "type": "password", "value": ""}
 
 LOGIN_DELEGATION_LOGOUT_URL = "https://theforeman.org/"
 
