@@ -1,6 +1,9 @@
 import datetime
+from fnmatch import fnmatch
 import inspect
+from pathlib import Path
 import re
+import tokenize
 
 import pytest
 
@@ -8,7 +11,7 @@ from robottelo.config import settings
 from robottelo.hosts import get_sat_rhel_version
 from robottelo.logging import collection_logger as logger
 from robottelo.utils import parse_comma_separated_list
-from robottelo.utils.issue_handlers.jira import are_any_jira_open
+from robottelo.utils.issue_handlers.jira import are_any_jira_open, get_blocker_snapshot
 
 FMT_XUNIT_TIME = '%Y-%m-%dT%H:%M:%S'
 IMPORTANCE_LEVELS = []
@@ -94,6 +97,46 @@ verifies_regex = re.compile(
 )
 
 
+def _blocker_keys(config):
+    """Find blocker references without importing test modules on the controller."""
+    markers = re.compile(r'\bpytest\.mark\.blocked_by\(([^)]*)\)')
+    keys = set()
+    file_patterns = config.getini('python_files')
+    ignored_dirs = config.getini('norecursedirs')
+    for arg in config.args:
+        path = Path(arg.split('::', 1)[0])
+        if not path.is_absolute():
+            path = config.invocation_params.dir / path
+        if path.is_dir():
+            files = []
+            for root, dirs, names in path.walk():
+                dirs[:] = [name for name in dirs if not any(fnmatch(name, p) for p in ignored_dirs)]
+                files.extend(
+                    root / name for name in names if any(fnmatch(name, p) for p in file_patterns)
+                )
+        else:
+            files = [path]
+        for file in files:
+            if file.suffix != '.py' or not file.is_file():
+                continue
+            with tokenize.open(file) as source_file:
+                source = source_file.read()
+            for match in blocked_by_regex.findall(source) + markers.findall(source):
+                keys.update(key.upper() for key in re.findall(r'\b[A-Za-z]+-\d+\b', match))
+    return sorted(keys)
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_configure_node(node):
+    """Send every xdist worker the same Jira decisions before collection starts."""
+    config = node.config
+    if config.getoption('blocked_by') is not True:
+        return
+    if not hasattr(config, '_jira_blocker_snapshot'):
+        config._jira_blocker_snapshot = get_blocker_snapshot(_blocker_keys(config))
+    node.workerinput['jira_blockers'] = config._jira_blocker_snapshot
+
+
 def handle_verification_issues(item, verifies_marker, verifies_issues):
     """Handles the logic for deselecting tests based on Verifies testimony token
     and --verifies-issues pytest option.
@@ -110,7 +153,7 @@ def handle_verification_issues(item, verifies_marker, verifies_issues):
     return True
 
 
-def handle_blocked_by(item, blocked_by_marker, blocked_by):
+def handle_blocked_by(item, blocked_by_marker, blocked_by, snapshot=None):
     """Handles the logic for deselecting tests based on BlockedBy testimony token
     and --blocked-by pytest option.
     """
@@ -121,14 +164,17 @@ def handle_blocked_by(item, blocked_by_marker, blocked_by):
         if all(issue not in blocked_by for issue in blocked_by_marker.args[0]):
             log_and_deselect(item, '--blocked-by')
             return False
-    elif (
-        isinstance(blocked_by, bool)
-        and blocked_by_marker
-        and blocked_by
-        and are_any_jira_open(blocked_by_marker.args[0])
-    ):
-        log_and_deselect(item, '--blocked-by')
-        return False
+    elif isinstance(blocked_by, bool) and blocked_by_marker and blocked_by:
+        issues = blocked_by_marker.args[0]
+        # References computed at runtime are not visible to the source scan. Use the
+        # normal true-miss default instead of making worker-dependent Jira requests.
+        if (
+            are_any_jira_open(issues)
+            if snapshot is None
+            else any(snapshot.get(issue.strip().upper(), True) for issue in issues)
+        ):
+            log_and_deselect(item, '--blocked-by')
+            return False
     return True
 
 
@@ -163,6 +209,7 @@ def pytest_collection_modifyitems(items, config):
     team = [a.lower() for a in (config.getoption('team') or '').split(',') if a != '']
     verifies_issues = config.getoption('verifies_issues')
     blocked_by = config.getoption('blocked_by')
+    snapshot = getattr(config, 'workerinput', {}).get('jira_blockers')
     logger.info('Processing test items to add testimony token markers')
     for item in items:
         item.user_properties.append(
@@ -276,7 +323,7 @@ def pytest_collection_modifyitems(items, config):
             blocked_by_marker = item.get_closest_marker('blocked_by', False)
             if not handle_verification_issues(item, verifies_marker, verifies_issues):
                 continue
-            if not handle_blocked_by(item, blocked_by_marker, blocked_by):
+            if not handle_blocked_by(item, blocked_by_marker, blocked_by, snapshot):
                 continue
         selected.append(item)
 
