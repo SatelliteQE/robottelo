@@ -126,7 +126,7 @@ def generate_issue_collection(items, config):  # pragma: no cover
         for marker in item.iter_markers():
             if marker.name in valid_markers:
                 issue = marker.kwargs.get('reason') or marker.args[0]
-                issue_key = issue.strip()
+                issue_key = issue.strip().upper()
                 if not _is_jira_issue_key(issue_key):
                     continue
                 collected_data[issue_key]['used_in'].append(
