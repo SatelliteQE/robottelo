@@ -152,7 +152,7 @@ def host(
         f' and applicable_rpms ~ {FAKE_4_CUSTOM_PACKAGE_NAME}'
     )
     wait_for(
-        lambda: module_target_sat.api.Host().search(query={'search': applicable_search}),
+        lambda: bool(module_target_sat.api.Host().search(query={'search': applicable_search})),
         timeout=300,
         delay=5,
     )

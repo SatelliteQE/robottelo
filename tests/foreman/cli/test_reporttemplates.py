@@ -592,11 +592,13 @@ def test_positive_available_errata_report_gzip(
         assert dl.status == 0
 
     wait_for(
-        lambda: target_sat.cli.Host.errata_list(
-            {
-                'host': rhel_contenthost.hostname,
-                'search': f'package_name = {FAKE_1_CUSTOM_PACKAGE_NAME}',
-            }
+        lambda: bool(
+            target_sat.cli.Host.errata_list(
+                {
+                    'host': rhel_contenthost.hostname,
+                    'search': f'package_name = {FAKE_1_CUSTOM_PACKAGE_NAME}',
+                }
+            )
         ),
         timeout=300,
         delay=5,

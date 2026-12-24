@@ -316,8 +316,8 @@ def wait_for_erratum_applicability(sat, host, erratum_id, applicable=True):
 def wait_for_errata_status(sat, host, status):
     """Wait until the host is found by the errata status, such as ``security_needed``"""
     wait_for(
-        lambda: sat.cli.Host.list(
-            {'search': f'name = {host.hostname} and errata_status = {status}'}
+        lambda: bool(
+            sat.cli.Host.list({'search': f'name = {host.hostname} and errata_status = {status}'})
         ),
         timeout=300,
         delay=5,
