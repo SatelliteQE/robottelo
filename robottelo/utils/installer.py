@@ -4,12 +4,12 @@
 class InstallerCommand:
     """This class constructs, parses, updates and gets formatted installer commands"""
 
-    def __init__(self, *args, command='satellite-installer', allow_dupes=False, **kwargs):
+    def __init__(self, *args, command='foremanctl deploy', allow_dupes=False, **kwargs):
         """This allows multiple methods for InstallerClass creation
 
-        InstallerCommand('f', 'verbose', command='satellite-installer', sat_host='my_sat')
-        InstallerCommand(installer_args=['f', 'verbose'], sat_host='my_sat')
-        InstallerCommand(installer_args=['f', 'verbose'], installer_opts={'sat_host': 'my_sat'})
+        InstallerCommand('v', command='foremanctl deploy-proxy', dns_provider='infoblox')
+        InstallerCommand(add_feature=['dhcp', 'dns'])
+        InstallerCommand(installer_opts={'dhcp-provider': 'infoblox'})
 
         :param allow_dupes: Allow duplicate options, doesn't apply to future updates
 

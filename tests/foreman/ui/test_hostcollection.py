@@ -485,7 +485,7 @@ def vm_content_hosts_for_assigned_content_change(
     vm_content_hosts, module_org_with_parameter, smart_proxy_location, module_target_sat
 ):
     """Expose the Pulpcore proxy in this test's taxonomy only while it runs."""
-    content_proxy = module_target_sat.get_default_smart_proxy().read()
+    content_proxy = module_target_sat.get_default_smart_proxy_pulp().read()
     organizations = content_proxy.organization or []
     add_organization = module_org_with_parameter.id not in [entity.id for entity in organizations]
     if add_organization:

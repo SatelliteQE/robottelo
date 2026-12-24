@@ -2414,7 +2414,7 @@ def test_manage_content_source_with_multi_cv(
     assert result.status == 0, f'Failed to register host: {result.stderr}'
 
     # Step 5: Get the default smart proxy for content source
-    default_proxy = module_target_sat.get_default_smart_proxy()
+    default_proxy = module_target_sat.get_default_smart_proxy_pulp()
 
     # Step 6 & 7: Use UI to manage content source with multiple CVEnv assignments
     with module_target_sat.ui_session() as session:
