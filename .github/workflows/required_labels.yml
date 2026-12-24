@@ -6,9 +6,40 @@ on:
     types: [opened, labeled, unlabeled, synchronize]
 
 jobs:
+  label_pre_commit_update:
+    name: Label pre-commit.ci update
+    if: >-
+      github.event.action == 'opened' &&
+      github.base_ref == 'master' &&
+      github.head_ref == 'pre-commit-ci-update-config' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login == 'pre-commit-ci[bot]'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: write
+    steps:
+      - uses: actions/github-script@v9
+        with:
+          script: |
+            const issue = { ...context.repo, issue_number: context.issue.number };
+            const labels = await github.paginate(github.rest.issues.listLabelsOnIssue, issue);
+            if (labels.some(({ name }) => ['CherryPick', 'No-CherryPick'].includes(name))) {
+              return;
+            }
+
+            await github.rest.issues.addLabels({
+              ...issue,
+              labels: ['CherryPick', 'Stream', 'dependencies', '6.18.z', '6.19.z', '6.20.z'],
+            });
+
   cherrypick_label:
     name: Enforcing cherrypick labels
+    # Labels added with GITHUB_TOKEN do not trigger a new workflow run.
+    needs: label_pre_commit_update
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
     steps:
       - uses: mheap/github-action-required-labels@v5
         with:
