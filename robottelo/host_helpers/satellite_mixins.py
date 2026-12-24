@@ -242,7 +242,7 @@ class ContentInfo:
         report = "{" + result.stdout.strip().split("{")[1]
         return json.loads(report)[report_key]
 
-    def get_default_smart_proxy(self):
+    def get_default_smart_proxy_pulp(self):
         """Get the default smart proxy with Pulpcore feature for this Satellite.
 
         This is useful for tests that need the content source smart proxy, which may
@@ -254,6 +254,16 @@ class ContentInfo:
         """
         return self.api.SmartProxy().search(
             query={'search': f'feature=Pulpcore and url ~ {self.hostname}'}
+        )[0]
+
+    def get_default_smart_proxy(self):
+        """Get the default smart proxy for this Satellite.
+
+        :return: SmartProxy entity without Pulpcore feature
+        :rtype: nailgun.entities.SmartProxy
+        """
+        return self.api.SmartProxy().search(
+            query={'search': f'feature=Logs and url ~ {self.hostname}'}
         )[0]
 
 

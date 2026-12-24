@@ -10,108 +10,75 @@
 
 """
 
+import shlex
+
 from fauxfactory import gen_mac, gen_string
 import pytest
 import requests
 from requests.exceptions import HTTPError
 
 from robottelo.config import settings
+from robottelo.constants import FOREMANCTL_PARAMETERS_FILE
 from robottelo.enums import NetworkType
 from robottelo.utils.installer import InstallerCommand
 
 pytestmark = [pytest.mark.destructive, pytest.mark.foreman_installer]
 
-infoblox_package = 'rubygem-infoblox'
-infoblox_dhcp_package = 'rubygem-smart_proxy_dhcp_infoblox'
-infoblox_dns_package = 'rubygem-smart_proxy_dns_infoblox'
+infoblox_disable_parameters = ['reset-dhcp-provider', 'reset-dns-provider']
 
-params = [
-    (
-        'enable-foreman-proxy-plugin-dhcp-infoblox',
-        {
-            'foreman-proxy-plugin-dhcp-infoblox-username': 'fakeusername',
-            'foreman-proxy-plugin-dhcp-infoblox-password': 'fakepassword',
-        },
-        f'echo {infoblox_package} {infoblox_dhcp_package} | xargs rpm -q',
-    ),
-    (
-        'enable-foreman-proxy-plugin-dns-infoblox',
-        {
-            'foreman-proxy-plugin-dns-infoblox-username': 'fakeusername',
-            'foreman-proxy-plugin-dns-infoblox-password': 'fakepassword',
-            'foreman-proxy-plugin-dns-infoblox-dns-server': 'infoblox.example.com',
-        },
-        f'echo {infoblox_package} {infoblox_dns_package} | xargs rpm -q',
-    ),
-]
-
-infoblox_plugin_enable = [
-    'enable-foreman-proxy-plugin-dhcp-infoblox',
-    'enable-foreman-proxy-plugin-dns-infoblox',
-]
-
-infoblox_plugin_disable = [
-    'no-enable-foreman-proxy-plugin-dhcp-infoblox',
-    'no-enable-foreman-proxy-plugin-dns-infoblox',
-    'reset-foreman-proxy-dhcp-provider',
-    'reset-foreman-proxy-dns-provider',
-]
-infoblox_plugin_disable_opts = {
-    'foreman-proxy-dhcp': 'false',
-    'foreman-proxy-dns': 'false',
-}
-
-infoblox_plugin_opts = {
-    'foreman-proxy-dhcp': 'true',
-    'foreman-proxy-dhcp-managed': 'false',
-    'foreman-proxy-dhcp-provider': 'infoblox',
-    'foreman-proxy-dhcp-server': settings.infoblox.hostname,
-    'foreman-proxy-plugin-dhcp-infoblox-dns-view': 'default',
-    'foreman-proxy-plugin-dhcp-infoblox-network-view': 'default',
-    'foreman-proxy-plugin-dhcp-infoblox-username': settings.infoblox.username,
-    'foreman-proxy-plugin-dhcp-infoblox-password': settings.infoblox.password,
-    'foreman-proxy-plugin-dhcp-infoblox-record-type': 'fixedaddress',
-    'foreman-proxy-dns': 'true',
-    'foreman-proxy-dns-provider': 'infoblox',
-    'foreman-proxy-plugin-dns-infoblox-username': settings.infoblox.username,
-    'foreman-proxy-plugin-dns-infoblox-password': settings.infoblox.password,
-    'foreman-proxy-plugin-dns-infoblox-dns-server': settings.infoblox.hostname,
-    'foreman-proxy-plugin-dns-infoblox-dns-view': 'default',
+infoblox_enable_parameters = {
+    'add-feature': ['dhcp', 'dns'],
+    'dhcp-provider': 'infoblox',
+    'dhcp-server': settings.infoblox.hostname,
+    'foreman-proxy-dhcp-infoblox-username': settings.infoblox.username,
+    'foreman-proxy-dhcp-infoblox-password': settings.infoblox.password,
+    'foreman-proxy-dhcp-infoblox-dns-view': 'default',
+    'foreman-proxy-dhcp-infoblox-network-view': 'default',
+    'foreman-proxy-dhcp-infoblox-record-type': 'fixedaddress',
+    'dns-provider': 'infoblox',
+    'foreman-proxy-dns-infoblox-dns-server': settings.infoblox.hostname,
+    'foreman-proxy-dns-infoblox-username': settings.infoblox.username,
+    'foreman-proxy-dns-infoblox-password': settings.infoblox.password,
+    'foreman-proxy-dns-infoblox-dns-view': 'default',
 }
 
 
-@pytest.mark.parametrize(
-    ('command_args', 'command_opts', 'rpm_command'),
-    params,
-    ids=['infoblox_dhcp', 'infoblox_dns'],
-)
-def test_plugin_installation(target_sat, command_args, command_opts, rpm_command):
-    """Check that external DNS and DHCP plugins install correctly
+@pytest.fixture(scope='module')
+def trust_infoblox_ca(module_target_sat, request):
+    """Fetch the chain on Satellite and copy only its trusted root into the proxy."""
+    anchor = '/etc/pki/ca-trust/source/anchors/infoblox.crt'
+    proxy = 'podman exec --user 0 foreman-proxy'
 
-    :id: c75aa5f3-870a-4f4a-9d7a-0a871b47fd6f
-
-    :steps: Run installer with minimum options required to install plugins
-
-    :expectedresults: Plugins install successfully
-
-    :CaseAutomation: Automated
-
-    :customerscenario: true
-
-    :BZ: 1994490, 2000237
-    """
-    target_sat.register_to_cdn()
-    installer = target_sat.install(InstallerCommand(command_args, **command_opts))
-    assert 'Success!' in installer.stdout
-    assert target_sat.execute(rpm_command).status == 0
+    # fetch the certificate and copy it to the foreman-proxy container
+    result = module_target_sat.execute(f"""set -eo pipefail
+        host={shlex.quote(settings.infoblox.hostname)}
+        workdir=$(mktemp -d)
+        trap 'rm -rf -- "$workdir"' EXIT
+        cd "$workdir"
+        timeout 30 openssl s_client -showcerts -connect "$host:443" -servername "$host" \
+            -verify_hostname "$host" -verify_return_error </dev/null |
+            awk '/^-----BEGIN CERTIFICATE-----/ {{file = ++n ".pem"}}
+                 file {{print > file; print > "chain.pem"}}
+                 /^-----END CERTIFICATE-----/ {{close(file); file = ""}}'
+        for ca in [0-9]*.pem; do
+            [ "$ca" != 1.pem ] || continue
+            openssl verify -trusted "$ca" -untrusted chain.pem 1.pem >/dev/null 2>&1 || continue
+            openssl verify -trusted /etc/pki/tls/certs/ca-bundle.crt "$ca"
+            podman cp "$ca" foreman-proxy:{anchor}
+            {proxy} update-ca-trust extract
+            exit 0
+        done
+        echo "Infoblox did not serve a trusted root CA for $host" >&2
+        exit 1
+    """)
+    assert result.status == 0, result.stderr
 
 
 @pytest.mark.e2e
-@pytest.mark.rhel_ver_match('[8]')
+@pytest.mark.rhel_ver_match('[9]')
 def test_infoblox_end_to_end(
     request,
     module_sync_kickstart_content,
-    module_provisioning_capsule,
     module_target_sat,
     module_sca_manifest_org,
     module_location,
@@ -119,6 +86,7 @@ def test_infoblox_end_to_end(
     module_lce_library,
     default_architecture,
     default_partitiontable,
+    trust_infoblox_ca,
 ):
     """Verify end to end infoblox plugin integration and host creation with
        Infoblox as DHCP and DNS provider
@@ -126,7 +94,7 @@ def test_infoblox_end_to_end(
     :id: 0aebdf39-84ba-4182-9a17-6eb523f1695f
 
     :steps:
-        1. Run installer to integrate Satellite and Infoblox.
+        1. Run foremanctl deploy to integrate Satellite and Infoblox.
         2. Assert if DHCP, DNS provider and server is properly set.
         3. Create a host with proper domain and subnet.
         4. Check if A record is created with host ip and hostname on Infoblox
@@ -139,41 +107,27 @@ def test_infoblox_end_to_end(
 
     :customerscenario: true
     """
-    enable_infoblox_plugin = InstallerCommand(
-        installer_args=infoblox_plugin_enable,
-        installer_opts=infoblox_plugin_opts,
-    )
-    result = module_target_sat.install(enable_infoblox_plugin)
+    proxy = module_target_sat.get_default_smart_proxy().read()
+    cmd = InstallerCommand(installer_opts=infoblox_enable_parameters)
+    result = module_target_sat.install(cmd)
     assert result.status == 0
-    assert 'Success!' in result.stdout
 
-    installer = module_target_sat.install(
-        InstallerCommand(help='| grep enable-foreman-proxy-plugin-dhcp-infoblox')
-    )
-    assert 'default: true' in installer.stdout
+    params = module_target_sat.load_remote_yaml_file(FOREMANCTL_PARAMETERS_FILE)
+    assert 'dhcp' in params.features
+    assert 'dns' in params.features
+    assert params.foreman_proxy_dhcp_provider == 'infoblox'
+    assert params.foreman_proxy_dhcp_server == settings.infoblox.hostname
+    assert params.foreman_proxy_dhcp_infoblox_dns_view == 'default'
+    assert params.foreman_proxy_dhcp_infoblox_network_view == 'default'
+    assert params.foreman_proxy_dhcp_infoblox_username == settings.infoblox.username
+    assert params.foreman_proxy_dhcp_infoblox_password == settings.infoblox.password
+    assert params.foreman_proxy_dhcp_infoblox_record_type == 'fixedaddress'
 
-    installer = module_target_sat.install(
-        InstallerCommand(help='| grep enable-foreman-proxy-plugin-dns-infoblox')
-    )
-    assert 'default: true' in installer.stdout
-
-    installer = module_target_sat.install(
-        InstallerCommand(help='| grep foreman-proxy-dhcp-provider')
-    )
-    assert 'current: "infoblox"' in installer.stdout
-
-    installer = module_target_sat.install(
-        InstallerCommand(help='| grep foreman-proxy-dns-provider')
-    )
-    assert 'current: "infoblox"' in installer.stdout
-
-    installer = module_target_sat.install(InstallerCommand(help='| grep foreman-proxy-dhcp-server'))
-    assert f'current: "{settings.infoblox.hostname}"' in installer.stdout
-
-    installer = module_target_sat.install(
-        InstallerCommand(help='| grep foreman-proxy-plugin-dns-infoblox-dns-server')
-    )
-    assert f'current: "{settings.infoblox.hostname}"' in installer.stdout
+    assert params.foreman_proxy_dns_provider == 'infoblox'
+    assert params.foreman_proxy_dns_infoblox_dns_view == 'default'
+    assert params.foreman_proxy_dns_infoblox_username == settings.infoblox.username
+    assert params.foreman_proxy_dns_infoblox_password == settings.infoblox.password
+    assert params.foreman_proxy_dns_infoblox_dns_server == settings.infoblox.hostname
 
     macaddress = gen_mac(multicast=False)
     is_ipv6 = module_target_sat.network_type == NetworkType.IPV6
@@ -182,6 +136,7 @@ def test_infoblox_end_to_end(
         name=settings.infoblox.domain,
         location=[module_location],
         organization=[module_sca_manifest_org],
+        dns=proxy.id,
     ).create()
     subnet = module_target_sat.api.Subnet(
         location=[module_location],
@@ -194,11 +149,10 @@ def test_infoblox_end_to_end(
         to=None if is_ipv6 else settings.infoblox.end_range,
         boot_mode='DHCP',
         ipam='EUI-64' if is_ipv6 else 'DHCP',
-        dhcp=module_provisioning_capsule.id,
-        tftp=module_provisioning_capsule.id,
-        dns=module_provisioning_capsule.id,
-        discovery=module_provisioning_capsule.id,
-        remote_execution_proxy=[module_provisioning_capsule.id],
+        dhcp=proxy.id,
+        tftp=proxy.id,
+        dns=proxy.id,
+        remote_execution_proxy=[proxy.id],
         domain=[domain.id],
     ).create()
     host = module_target_sat.api.Host(
@@ -214,7 +168,7 @@ def test_infoblox_end_to_end(
         root_pass=settings.provisioning.host_root_password,
         ptable=default_partitiontable,
         content_facet_attributes={
-            'content_source_id': module_provisioning_capsule.id,
+            'content_source_id': module_target_sat.get_default_smart_proxy_pulp().read().id,
             'content_view_environment_ids': [
                 module_target_sat.api_factory.get_cvenv_id(
                     module_default_org_view, module_lce_library
@@ -229,7 +183,7 @@ def test_infoblox_end_to_end(
         else f'https://{settings.infoblox.hostname}/wapi/v2.0/ipv4address?ip_address={host.ip}'
     )
     auth = (settings.infoblox.username, settings.infoblox.password)
-    result = requests.get(url, auth=auth, verify=False)
+    result = requests.get(url, auth=auth, timeout=30, verify=False)
     assert result.status_code == 200
     # check hostname and ip is present in A record
     assert host.name in result.text
@@ -243,17 +197,14 @@ def test_infoblox_end_to_end(
         host.read()
     # disable dhcp and dns plugin
     disable_infoblox_plugin = InstallerCommand(
-        installer_args=infoblox_plugin_disable, installer_opts=infoblox_plugin_disable_opts
+        installer_args=infoblox_disable_parameters,
+        installer_opts={'remove-feature': ['dhcp', 'dns']},
     )
     result = module_target_sat.install(disable_infoblox_plugin)
     assert result.status == 0
-    assert 'Success!' in result.stdout
-    installer = module_target_sat.install(
-        InstallerCommand(help='| grep enable-foreman-proxy-plugin-dhcp-infoblox')
-    )
-    assert 'default: false' in installer.stdout
 
-    installer = module_target_sat.install(
-        InstallerCommand(help='| grep enable-foreman-proxy-plugin-dns-infoblox')
-    )
-    assert 'default: false' in installer.stdout
+    params = module_target_sat.load_remote_yaml_file(FOREMANCTL_PARAMETERS_FILE)
+    assert 'dhcp' not in params.features
+    assert 'dns' not in params.features
+    assert params.get('foreman_proxy_dhcp_provider') is None
+    assert params.get('foreman_proxy_dns_provider') is None
