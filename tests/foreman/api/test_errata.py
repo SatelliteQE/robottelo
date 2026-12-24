@@ -14,7 +14,7 @@
 
 # For ease of use hc refers to host-collection throughout this document
 from datetime import UTC, datetime
-from time import sleep, time
+from time import sleep
 
 import pytest
 import requests
@@ -263,51 +263,39 @@ def package_applicability_changed_as_expected(
                 'Exception on read of index zero in passed parameter "prior_applicable_errata_list".'
                 ' Must pass a list of readable erratum instances, or empty list.'
             ) from err
-    # schedule errata applicability recalculate for most current status
-    task = None
-    epoch_timestamp = int(time() - 1)
-    output = host.execute('subscription-manager repos')
-    assert output.status == 0, (
-        f'Command "$subscription-manager repos" failed to execute on host: {host.hostname}'
-    )
-    try:
-        task = sat.api_factory.wait_for_errata_applicability_task(
-            host_id=host.nailgun_host.id,
-            from_when=epoch_timestamp,
-        )
-    except AssertionError:
-        # No task for forced applicability regenerate,
-        # applicability was already up to date
-        assert task is None
     package_basenames = [
         str(pkg.split("-", 1)[0]) for pkg in packages
     ]  # 'package-4.0-1.rpm' > 'package'
+    # read the counts once, so every check below sees the same applicability calculation
+    facet = host.nailgun_host.read().content_facet_attributes
+    errata_count = facet['errata_counts']['total']
+    package_count = facet['applicable_package_count']
     prior_unique_errata_ids = errata_id_set(prior_applicable_errata_list)
     current_applicable_errata = _fetch_available_errata_instances(sat, host)
     app_unique_errata_ids = errata_id_set(current_applicable_errata)
     app_errata_with_package_diff = []
     app_errata_diff_ids = set()
 
-    if prior_applicable_errata_count == host.applicable_errata_count:
+    if prior_applicable_errata_count == errata_count:
         # Applicable errata count had no change.
         # we expect applicable errata id(s) from search also did not change.
         assert prior_unique_errata_ids == app_unique_errata_ids, (
             'Expected list of applicable erratum to remain the same.'
         )
-        if prior_applicable_package_count == host.applicable_package_count:
+        if prior_applicable_package_count == package_count:
             # no applicable packages were modified
             return False
 
-    if prior_applicable_errata_count != host.applicable_errata_count:
+    if prior_applicable_errata_count != errata_count:
         # Modifying package changed errata applicability.
         # we expect one or more errata id(s) from search to be added or removed.
-        difference = abs(prior_applicable_errata_count - host.applicable_errata_count)
+        difference = abs(prior_applicable_errata_count - errata_count)
         # Check list of errata id(s) from search matches expected difference
         assert len(app_unique_errata_ids) == prior_applicable_errata_count + difference, (
             'Length of applicable errata found by search, does not match applicability count difference.'
         )
         # modifying package increased errata applicability count (outdated ver installed)
-        if prior_applicable_errata_count < host.applicable_errata_count:
+        if prior_applicable_errata_count < errata_count:
             # save the new errata(s) found, ones added since package modify
             app_errata_with_package_diff = [
                 errata
@@ -318,7 +306,7 @@ def package_applicability_changed_as_expected(
                 )
             ]
         # modifying package decreased errata applicability count (updated ver installed)
-        elif prior_applicable_errata_count > host.applicable_errata_count:
+        elif prior_applicable_errata_count > errata_count:
             # save the old errata(s) found, ones removed since package modify
             app_errata_with_package_diff = [
                 errata
@@ -338,16 +326,16 @@ def package_applicability_changed_as_expected(
         )
     # Check that applicable_package_count changed,
     # if not, an applicable package was not modified.
-    if prior_applicable_package_count == host.applicable_package_count:
+    if prior_applicable_package_count == package_count:
         # if applicable packages remains the same, errata should also be the same
-        assert prior_applicable_errata_count == host.applicable_errata_count
+        assert prior_applicable_errata_count == errata_count
         assert prior_unique_errata_ids == app_unique_errata_ids
         return False
     # is current errata list different from one prior to package install ?
     if app_unique_errata_ids != prior_unique_errata_ids:
         difference = len(app_unique_errata_ids) - len(prior_unique_errata_ids)
         # check diff in applicable counts, is equal to diff in length of errata search results.
-        assert prior_applicable_errata_count + difference == host.applicable_errata_count
+        assert prior_applicable_errata_count + difference == errata_count
 
     """ Check applicable_package count changed by expected number.
         we expect applicable_errata_count increased/decrease,
@@ -355,52 +343,49 @@ def package_applicability_changed_as_expected(
         Errata that have the modified package in their applicable list, if any.
     """
     if app_errata_with_package_diff:
-        if host.applicable_errata_count > prior_applicable_errata_count:
+        if errata_count > prior_applicable_errata_count:
             """Current applicable errata count is higher than before install,
             An outdated package is expected to have been installed.
             Check applicable package count increased by one.
             Check applicable errata count increased by number
                 of newly applicable errata.
             """
-            assert prior_applicable_package_count + expected_change == host.applicable_package_count
+            assert prior_applicable_package_count + expected_change == package_count
             expected_increase = 0
             if app_unique_errata_ids != prior_unique_errata_ids:
                 difference = len(app_unique_errata_ids) - prior_applicable_errata_count
-                assert prior_applicable_errata_count + difference == host.applicable_errata_count
+                assert prior_applicable_errata_count + difference == errata_count
                 expected_increase = len(app_errata_diff_ids)
-            assert prior_applicable_errata_count + expected_increase == host.applicable_errata_count
+            assert prior_applicable_errata_count + expected_increase == errata_count
 
-        elif host.applicable_errata_count < prior_applicable_errata_count:
+        elif errata_count < prior_applicable_errata_count:
             """Current applicable errata count is lower than before install,
             An updated package is expected to have been installed.
             Check applicable package count decreased by one.
             Check applicable errata count decreased by number of
                prior applicable errata, that are no longer found.
             """
-            if host.applicable_errata_count < prior_applicable_errata_count:
-                assert (
-                    host.applicable_package_count
-                    == prior_applicable_package_count - expected_change
-                )
+            if errata_count < prior_applicable_errata_count:
+                assert package_count == prior_applicable_package_count - expected_change
                 expected_decrease = 0
                 if app_unique_errata_ids != prior_unique_errata_ids:
                     difference = len(app_unique_errata_ids) - len(prior_applicable_errata_count)
-                assert prior_applicable_errata_count + difference == host.applicable_errata_count
+                assert prior_applicable_errata_count + difference == errata_count
                 expected_decrease = len(app_errata_diff_ids)
-            assert prior_applicable_errata_count - expected_decrease == host.applicable_errata_count
+            assert prior_applicable_errata_count - expected_decrease == errata_count
         else:
             # We found by search an errata that was added or removed compared to prior install,
             # But we also found that applicable_errata_count had not changed.
             raise AssertionError(
                 f'Found one or more different errata: {app_errata_diff_ids},'
                 ' from those present prior to install, but applicable count did not change'
-                f' as expected: {host.applicable_errata_count}.'
+                f' as expected: {errata_count}.'
             )
     else:
         # already checked that applicable package count changed,
         # but found applicable erratum list should not change,
         # check the errata count and list remained the same.
-        assert host.applicable_errata_count == prior_applicable_errata_count, (
+        assert errata_count == prior_applicable_errata_count, (
             'Expected current applicable errata count, to equal prior applicable errata count.'
         )
         assert len(current_applicable_errata) == prior_applicable_errata_count, (
@@ -421,8 +406,8 @@ def package_applicability_changed_as_expected(
         assert all(name in current_packages for name in package_basenames)
         return {
             'result': True,
-            'errata_count': host.applicable_errata_count,
-            'package_count': host.applicable_package_count,
+            'errata_count': errata_count,
+            'package_count': package_count,
             'current_packages': current_packages,
             'change_in_errata': change_in_errata,
             'changed_errata': list(app_errata_diff_ids),
@@ -597,15 +582,14 @@ def test_positive_install_in_hc(
         assert (pre_errata_count := client.applicable_errata_count) == 0
         assert (pre_package_count := client.applicable_package_count) == 0
         prior_app_errata = _fetch_available_errata_instances(target_sat, client, expected_amount=0)
-        # 1s margin of safety for rounding
-        epoch_timestamp = int(time() - 1)
         # install outdated version
         assert client.run(f'yum install -y {pkg_outdated}').status == 0
         # install control package, making its erratum applicable too
         assert client.run(f'yum install -y {control_package}').status == 0
-        target_sat.api_factory.wait_for_errata_applicability_task(
-            host_id=client.nailgun_host.id,
-            from_when=epoch_timestamp,
+        client.wait_for_applicability(
+            lambda facet, expected=pre_package_count + 2: (
+                facet['applicable_package_count'] == expected
+            )
         )
         assert client.run(f'rpm -q {pkg_outdated}').status == 0
         assert client.run(f'rpm -q {control_package}').status == 0
@@ -674,6 +658,13 @@ def test_positive_install_in_hc(
             f' Task: {task_id} failed, or timed out.'
         ),
     )
+    # only the control erratum (bugfix) remains, once applicability is recalculated
+    for client in content_hosts:
+        client.wait_for_applicability(
+            lambda facet: (
+                facet['errata_counts']['security'] == 0 and facet['errata_counts']['bugfix'] == 1
+            )
+        )
     # erratum reports correct host availability
     erratum_instance = erratum_instance.read()  # RHSA-2012:0055 (for Walrus)
     assert erratum_instance.hosts_available_count == 0
@@ -764,7 +755,7 @@ def test_positive_install_multiple_in_host(
 
     """
     # Associate custom repos with org, lce, ak:
-    custom_repo_id = target_sat.cli_factory.setup_org_for_a_custom_repo(
+    target_sat.cli_factory.setup_org_for_a_custom_repo(
         {
             'url': settings.repos.yum_9.url,
             'organization-id': module_org.id,
@@ -779,35 +770,14 @@ def test_positive_install_multiple_in_host(
         loc=None,
     )
     assert rhel_contenthost.subscribed
-    # 1s margin of safety for rounding
-    epoch_timestamp = int(time() - 1)
     # Remove any packages errata could apply to, verify none are present on host
     for package in FAKE_9_YUM_OUTDATED_PACKAGES:
         pkg_name = str(package.split("-", 1)[0])  # 'bear-4.0-1.noarch' > 'bear'
         result = rhel_contenthost.run(f'yum remove -y {pkg_name}')
         assert rhel_contenthost.run(f'rpm -q {pkg_name}').status == 1
 
-    # Wait for any recalculate task(s), possibly invoked by yum remove,
-    # catch AssertionError raised if no task was generated
-    try:
-        target_sat.api_factory.wait_for_errata_applicability_task(
-            host_id=rhel_contenthost.nailgun_host.id,
-            from_when=epoch_timestamp,
-        )
-    except AssertionError:
-        # Yum remove did not trigger any errata recalculate task,
-        # assert any YUM_9 packages were/are not present, then continue
-        present_packages = set(
-            [
-                package.filename
-                for package in target_sat.api.Package(repository=custom_repo_id).search()
-            ]
-        )
-        assert not set(FAKE_9_YUM_OUTDATED_PACKAGES).intersection(present_packages)
-        assert not set(FAKE_9_YUM_UPDATED_PACKAGES).intersection(present_packages)
-
     # No applicable errata to start
-    assert rhel_contenthost.applicable_errata_count == 0
+    rhel_contenthost.wait_for_applicability(lambda facet: facet['errata_counts']['total'] == 0)
     present_applicable_packages = []
     # Installing all YUM_9 outdated custom packages
     for i in range(len(FAKE_9_YUM_OUTDATED_PACKAGES)):
@@ -817,14 +787,12 @@ def test_positive_install_multiple_in_host(
         pre_errata_count = rhel_contenthost.applicable_errata_count
         pre_package_count = rhel_contenthost.applicable_package_count
         prior_app_errata = _fetch_available_errata_instances(target_sat, rhel_contenthost)
-        # 1s margin of safety for rounding
-        epoch_timestamp = int(time() - 1)
         assert rhel_contenthost.run(f'yum install -y {package_filename}').status == 0
-        # Wait for async errata recalculate task(s), invoked by yum install,
-        # searching back 1s prior to install.
-        target_sat.api_factory.wait_for_errata_applicability_task(
-            host_id=rhel_contenthost.nailgun_host.id,
-            from_when=epoch_timestamp,
+        # each outdated package has an update in the repository, so it becomes applicable
+        rhel_contenthost.wait_for_applicability(
+            lambda facet, expected=pre_package_count + 1: (
+                facet['applicable_package_count'] == expected
+            )
         )
         # outdated package found on host
         assert rhel_contenthost.run(f'rpm -q {package_filename}').status == 0
@@ -903,7 +871,6 @@ def test_positive_install_multiple_in_host(
             if _errata.errata_id == ERRATUM:
                 errata_packages = _errata.packages
         assert len(errata_packages) >= 1
-        epoch_timestamp = int(time() - 1)
         # Install this ERRATUM to host, wait for REX task
         task_id = target_sat.api.JobInvocation().run(
             data={
@@ -919,14 +886,9 @@ def test_positive_install_multiple_in_host(
             search_rate=20,
             max_tries=15,
         )
-        # Wait for async errata recalculate task(s), invoked by REX task
-        target_sat.api_factory.wait_for_errata_applicability_task(
-            host_id=rhel_contenthost.nailgun_host.id,
-            from_when=epoch_timestamp,
-        )
         # Host Applicable Errata count decreased by one
-        assert rhel_contenthost.applicable_errata_count == pre_errata_count - 1, (
-            f'Host applicable errata did not decrease by one, after installation of {ERRATUM}'
+        rhel_contenthost.wait_for_applicability(
+            lambda facet, expected=pre_errata_count - 1: facet['errata_counts']['total'] == expected
         )
         # Applying this ERRATUM updated one or more of the erratum's listed packages
         found_updated_packages = []

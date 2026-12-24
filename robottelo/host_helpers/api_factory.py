@@ -4,7 +4,6 @@ example: my_satellite.api_factory.api_method()
 """
 
 from contextlib import contextmanager
-from datetime import datetime
 import socket
 import time
 from urllib.parse import urlparse
@@ -667,68 +666,6 @@ class APIFactory:
         if not template.locked:
             template.locked = True
             template.update(['locked'])
-
-    def wait_for_errata_applicability_task(
-        self,
-        host_id,
-        from_when,
-        search_rate=1,
-        max_tries=10,
-        poll_rate=None,
-        poll_timeout=15,
-    ):
-        """Search the generate applicability task for given host and make sure it finishes
-
-        :param int host_id: Content host ID of the host where we are regenerating applicability.
-        :param int from_when: Epoch Time (seconds in UTC) to limit number of returned tasks to investigate.
-        :param int search_rate: Delay between searches.
-        :param int max_tries: How many times search should be executed.
-        :param int poll_rate: Delay between the end of one task check-up and
-                the start of the next check-up. Parameter for
-                ``nailgun.entities.ForemanTask.poll()`` method.
-        :param int poll_timeout: Maximum number of seconds to wait until timing out.
-                Parameter for ``nailgun.entities.ForemanTask.poll()`` method.
-        :return: Relevant errata applicability task.
-        :raises: ``AssertionError``. If not tasks were found for given host until timeout.
-        """
-        assert isinstance(host_id, int), 'Param host_id have to be int'
-        assert isinstance(from_when, int), 'Param from_when have to be int'
-        now = int(time.time())
-        assert from_when <= now, 'Param from_when have to be epoch time in the past'
-        for _ in range(max_tries):
-            now = int(time.time())
-            # Format epoch time for search, one second prior margin of safety
-            timestamp = datetime.fromtimestamp(from_when - 1).strftime('%m-%d-%Y %H:%M:%S')
-            # Long format to match search: ex. 'January 03, 2024 at 03:08:08 PM'
-            long_format = datetime.strptime(timestamp, '%m-%d-%Y %H:%M:%S').strftime(
-                '%B %d, %Y at %I:%M:%S %p'
-            )
-            search_query = (
-                '( label = Actions::Katello::Applicability::Hosts::BulkGenerate OR'
-                ' label = Actions::Katello::Host::UploadPackageProfile ) AND'
-                f' started_at >= "{long_format}" '
-            )
-            tasks = self._satellite.api.ForemanTask().search(query={'search': search_query})
-            tasks_finished = 0
-            for task in tasks:
-                if (
-                    task.label == 'Actions::Katello::Applicability::Hosts::BulkGenerate'
-                    and 'host_ids' in task.input
-                    and host_id in task.input['host_ids']
-                ) or (
-                    task.label == 'Actions::Katello::Host::UploadPackageProfile'
-                    and 'host' in task.input
-                    and host_id == task.input['host']['id']
-                ):
-                    task.poll(poll_rate=poll_rate, timeout=poll_timeout)
-                    tasks_finished += 1
-            if tasks_finished > 0:
-                break
-            time.sleep(search_rate)
-        else:
-            raise AssertionError(
-                f'No task was found using query " {search_query} " for host id: {host_id}'
-            )
 
     def register_host_and_needed_setup(
         self,

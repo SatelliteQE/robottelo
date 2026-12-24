@@ -11,12 +11,13 @@
 :CaseImportance: High
 """
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime
 from operator import itemgetter
 import re
 
 from broker import Broker
 import pytest
+from wait_for import wait_for
 
 from robottelo.config import settings
 from robottelo.constants import (
@@ -32,7 +33,6 @@ from robottelo.constants import (
     REAL_4_ERRATA_ID,
     REPOS,
     REPOSET,
-    TIMESTAMP_FMT,
 )
 from robottelo.exceptions import CLIReturnCodeError
 from robottelo.hosts import ContentHost
@@ -254,6 +254,12 @@ def errata_hosts(register_hosts, target_sat):
             if result.status != 0:
                 pytest.fail(f'Failed to install {old_package}: {result.stdout} {result.stderr}')
 
+    # Tests change applicability from here, so make sure they don't start from stale data.
+    for host in register_hosts:
+        recalculate_errata(target_sat, host)
+        for errata in REPO_WITH_ERRATA['errata']:
+            wait_for_erratum_applicability(target_sat, host, errata['id'])
+
     return register_hosts
 
 
@@ -283,35 +289,59 @@ def host_collection(module_sca_manifest_org, module_ak_cv_lce, register_hosts, m
     return host_collection
 
 
-def start_and_wait_errata_recalculate(sat, host):
-    """Helper to find any in-progress errata applicability task and wait_for completion.
-    Otherwise, schedule errata recalculation, wait for the task.
-    Poll the finished task(s).
+def recalculate_errata(sat, host):
+    """Schedule errata recalculation for the host. Applicability is calculated asynchronously,
+    so wait for the expected result with ``wait_for_erratum_applicability`` or
+    ``wait_for_package_applicability``.
 
-    :param sat: Satellite instance to check for task(s)
+    :param sat: Satellite instance
     :param host: ContentHost instance to schedule errata recalculate
     """
-    # Find any in-progress tasks for Host(s)
-    label = 'label = Actions::Katello::Applicability::Hosts::BulkGenerate'
-    search = label + ' and result = pending'
-    applicability_task_running = sat.cli.Task.list_tasks({'search': search})
-    # No task in progress, invoke errata recalculate
-    if len(applicability_task_running) == 0:
-        sat.cli.Host.errata_recalculate({'host-id': host.nailgun_host.id})
-        host.run('subscription-manager repos')
-    # timestamp for install start includes 20s margin of safety
-    timestamp = (datetime.now(UTC) - timedelta(seconds=20)).strftime(TIMESTAMP_FMT)
-    # Wait for upload profile event (in case Satellite system is slow)
-    search = label + f' and started_at >= "{timestamp}"'
-    tasks = sat.wait_for_tasks(
-        search_query=search,
-        search_rate=15,
-        max_tries=10,
+    sat.cli.Host.errata_recalculate({'host-id': host.nailgun_host.id})
+    host.run('subscription-manager repos')
+
+
+def wait_for_erratum_applicability(sat, host, erratum_id, applicable=True):
+    """Wait until the erratum is applicable to the host, or not when ``applicable`` is False"""
+    wait_for(
+        lambda: (
+            bool(sat.cli.Host.errata_list({'host': host.hostname, 'search': f'id = {erratum_id}'}))
+            == applicable
+        ),
+        timeout=300,
+        delay=5,
     )
-    # Poll the finished task(s)
-    assert len(tasks) > 0, f'No task(s) found by search: {search}'
-    for task in tasks:
-        assert sat.api.ForemanTask(id=task.id).poll()
+
+
+def wait_for_errata_status(sat, host, status):
+    """Wait until the host is found by the errata status, such as ``security_needed``"""
+    wait_for(
+        lambda: bool(
+            sat.cli.Host.list({'search': f'name = {host.hostname} and errata_status = {status}'})
+        ),
+        timeout=300,
+        delay=5,
+    )
+
+
+def wait_for_package_applicability(sat, host, package_name, applicable=True):
+    """Wait until the package is applicable to the host, or not when ``applicable`` is False"""
+    wait_for(
+        lambda: (
+            bool(
+                sat.cli.Package.list(
+                    {
+                        'host-id': host.nailgun_host.id,
+                        'packages-restrict-applicable': 'true',
+                        'search': f'name={package_name}',
+                    }
+                )
+            )
+            == applicable
+        ),
+        timeout=300,
+        delay=5,
+    )
 
 
 def is_rpm_installed(host, rpm=None):
@@ -601,7 +631,9 @@ def test_install_errata_to_one_host(
     assert result.status == 0, f'Failed to erase the rpm: {result.stdout}'
 
     for host in errata_hosts:
-        start_and_wait_errata_recalculate(target_sat, host)
+        recalculate_errata(target_sat, host)
+    wait_for_erratum_applicability(target_sat, errata_hosts[0], errata['id'], applicable=False)
+    wait_for_erratum_applicability(target_sat, errata_hosts[1], errata['id'])
 
     assert not is_rpm_installed(errata_hosts[0], rpm=errata['package_name']), (
         'Package should not be installed on host.'
@@ -653,7 +685,11 @@ def test_positive_list_affected_chosts_by_erratum_restrict_flag(
     # Uninstall package so that only the first errata applies.
     for host in errata_hosts:
         host.execute(f'yum erase -y {REPO_WITH_ERRATA["errata"][1]["package_name"]}')
-        start_and_wait_errata_recalculate(target_sat, host)
+        recalculate_errata(target_sat, host)
+        wait_for_erratum_applicability(
+            target_sat, host, REPO_WITH_ERRATA['errata'][1]['id'], applicable=False
+        )
+        wait_for_erratum_applicability(target_sat, host, REPO_WITH_ERRATA['errata'][0]['id'])
 
     # Create list of uninstallable errata.
     errata = REPO_WITH_ERRATA['errata'][0]
@@ -796,7 +832,14 @@ def test_host_errata_search_commands(
     assert result.status == 0, 'Failed to install rpm'
 
     for host in errata_hosts:
-        start_and_wait_errata_recalculate(target_sat, host)
+        recalculate_errata(target_sat, host)
+    wait_for_erratum_applicability(target_sat, errata_hosts[0], errata[0]['id'], applicable=False)
+    wait_for_erratum_applicability(target_sat, errata_hosts[0], errata[1]['id'])
+    wait_for_erratum_applicability(target_sat, errata_hosts[1], errata[1]['id'], applicable=False)
+    wait_for_erratum_applicability(target_sat, errata_hosts[1], errata[0]['id'])
+    # The errata status is refreshed after the applicable errata are updated
+    wait_for_errata_status(target_sat, errata_hosts[0], 'errata_needed')
+    wait_for_errata_status(target_sat, errata_hosts[1], 'security_needed')
 
     # Step 1: Search for hosts that require bugfix advisories
     result = target_sat.cli.Host.list(
@@ -1238,8 +1281,8 @@ def errata_host(
         if result.status != 0:
             pytest.fail(f'Failed to install {old_package}: {result.stdout} {result.stderr}')
 
-    start_and_wait_errata_recalculate(target_sat, rhel_contenthost)
-    assert rhel_contenthost.applicable_errata_count == 2
+    recalculate_errata(target_sat, rhel_contenthost)
+    rhel_contenthost.wait_for_applicability(lambda facet: facet['errata_counts']['total'] == 2)
     return rhel_contenthost
 
 
@@ -1286,9 +1329,10 @@ def test_apply_errata_using_default_content_view(
     assert 'created' in _job_invoc[0]['message']
     assert (_id := _job_invoc[0]['id'])
     assert target_sat.cli.JobInvocation().info(options={'id': _id})['status'] == 'succeeded'
-    start_and_wait_errata_recalculate(target_sat, errata_host)
+    recalculate_errata(target_sat, errata_host)
 
     # Assert that the erratum is no longer applicable
+    wait_for_erratum_applicability(target_sat, errata_host, erratum_id, applicable=False)
     erratum = target_sat.cli.Host.errata_list(
         {'host': errata_host.hostname, 'search': f'id = {erratum_id}'}
     )
@@ -1327,7 +1371,6 @@ def test_update_applicable_package_using_default_content_view(
             'search': f'name={package_name}',
         }
     )
-    start_and_wait_errata_recalculate(target_sat, errata_host)
     assert len(applicable_packages) == 1
     assert package_name in applicable_packages[0]['filename']
     # Update package from Library, i.e. Default CV
@@ -1343,8 +1386,9 @@ def test_update_applicable_package_using_default_content_view(
     assert 'created' in _job_invoc[0]['message']
     assert (_id := _job_invoc[0]['id'])
     assert target_sat.cli.JobInvocation().info(options={'id': _id})['status'] == 'succeeded'
-    start_and_wait_errata_recalculate(target_sat, errata_host)
+    recalculate_errata(target_sat, errata_host)
     # Assert that the package is no longer applicable
+    wait_for_package_applicability(target_sat, errata_host, package_name, applicable=False)
     applicable_packages = target_sat.cli.Package.list(
         {
             'host-id': errata_host.nailgun_host.id,
@@ -1379,7 +1423,10 @@ def test_downgrade_applicable_package_using_default_content_view(errata_host, ta
     """
     # Update package from Library, i.e. Default CV
     errata_host.run(f'yum -y update {FAKE_2_CUSTOM_PACKAGE_NAME}')
-    start_and_wait_errata_recalculate(target_sat, errata_host)
+    recalculate_errata(target_sat, errata_host)
+    wait_for_package_applicability(
+        target_sat, errata_host, FAKE_2_CUSTOM_PACKAGE_NAME, applicable=False
+    )
     # Assert that the package is not applicable
     applicable_packages = target_sat.cli.Package.list(
         {
@@ -1391,7 +1438,8 @@ def test_downgrade_applicable_package_using_default_content_view(errata_host, ta
     assert len(applicable_packages) == 0
     # Downgrade package
     errata_host.run(f'yum -y downgrade {FAKE_1_CUSTOM_PACKAGE}')
-    start_and_wait_errata_recalculate(target_sat, errata_host)
+    recalculate_errata(target_sat, errata_host)
+    wait_for_package_applicability(target_sat, errata_host, FAKE_2_CUSTOM_PACKAGE_NAME)
     # check that package is applicable
     applicable_packages = target_sat.cli.Package.list(
         {
@@ -1426,7 +1474,10 @@ def test_install_applicable_package_to_registered_host(errata_host, target_sat):
     :CaseImportance: Medium
     """
     errata_host.run(f'yum -y remove {FAKE_2_CUSTOM_PACKAGE_NAME}')
-    start_and_wait_errata_recalculate(target_sat, errata_host)
+    recalculate_errata(target_sat, errata_host)
+    wait_for_package_applicability(
+        target_sat, errata_host, FAKE_2_CUSTOM_PACKAGE_NAME, applicable=False
+    )
     # Assert that the package is not applicable
     applicable_packages = target_sat.cli.Package.list(
         {
@@ -1437,7 +1488,10 @@ def test_install_applicable_package_to_registered_host(errata_host, target_sat):
     )
     assert len(applicable_packages) == 0
     errata_host.run(f'yum -y install {FAKE_1_CUSTOM_PACKAGE}')
-    start_and_wait_errata_recalculate(target_sat, errata_host)
+    recalculate_errata(target_sat, errata_host)
+    wait_for_package_applicability(
+        target_sat, errata_host, FAKE_2_CUSTOM_PACKAGE_NAME, applicable=True
+    )
     # check that package is applicable
     applicable_packages = target_sat.cli.Package.list(
         {
@@ -1476,7 +1530,10 @@ def test_downgrading_package_shows_errata_from_library(
     """
     # Update package from Library, i.e. Default CV
     errata_host.run(f'yum -y install {FAKE_2_CUSTOM_PACKAGE}')
-    start_and_wait_errata_recalculate(target_sat, errata_host)
+    recalculate_errata(target_sat, errata_host)
+    wait_for_package_applicability(
+        target_sat, errata_host, FAKE_2_CUSTOM_PACKAGE_NAME, applicable=False
+    )
     applicable_packages = target_sat.cli.Package.list(
         {
             'host-id': errata_host.nailgun_host.id,
@@ -1487,7 +1544,8 @@ def test_downgrading_package_shows_errata_from_library(
     assert len(applicable_packages) == 0
     # Downgrade package
     errata_host.run(f'yum -y downgrade {FAKE_1_CUSTOM_PACKAGE}')
-    start_and_wait_errata_recalculate(target_sat, errata_host)
+    recalculate_errata(target_sat, errata_host)
+    wait_for_erratum_applicability(target_sat, errata_host, settings.repos.yum_6.errata[2])
     param = {
         'errata-restrict-applicable': 1,
         'per-page': PER_PAGE_LARGE,

@@ -15,11 +15,13 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from wait_for import wait_for
 
 from robottelo.config import settings
 from robottelo.constants import (
     DEFAULT_ARCHITECTURE,
     FAKE_4_CUSTOM_PACKAGE,
+    FAKE_4_CUSTOM_PACKAGE_NAME,
     LIBRARY_LCE,
     PRDS,
     REAL_RHEL8_1_ERRATA_ID,
@@ -142,19 +144,17 @@ def host(
     )
     rhel_ver = module_rhel_contenthost.os_version.major
     module_rhel_contenthost.enable_repo(REPOS[f'rhsclient{rhel_ver}']['id'])
-    # make a note of time for later wait_for_tasks, and include 4 mins margin of safety.
-    timestamp = (datetime.now(UTC) - timedelta(minutes=4)).strftime('%Y-%m-%d %H:%M')
     # AK added custom repo for errata package, just install it.
     module_rhel_contenthost.execute(f'yum install -y {FAKE_4_CUSTOM_PACKAGE}')
     module_rhel_contenthost.execute('subscription-manager repos')
-    # Wait for applicability update event (in case Satellite system slow)
-    module_target_sat.wait_for_tasks(
-        search_query='label = Actions::Katello::Applicability::Hosts::BulkGenerate'
-        f' and started_at >= "{timestamp}"'
-        f' and state = stopped'
-        f' and result = success',
-        search_rate=15,
-        max_tries=10,
+    applicable_search = (
+        f'name = {module_rhel_contenthost.hostname}'
+        f' and applicable_rpms ~ {FAKE_4_CUSTOM_PACKAGE_NAME}'
+    )
+    wait_for(
+        lambda: bool(module_target_sat.api.Host().search(query={'search': applicable_search})),
+        timeout=300,
+        delay=5,
     )
     # Add filter of type include but do not include anything.
     # this will hide all RPMs from selected erratum before publishing.
