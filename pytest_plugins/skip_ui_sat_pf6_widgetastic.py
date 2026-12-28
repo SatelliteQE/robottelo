@@ -30,6 +30,7 @@ def _pf6_supported():
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(items):
+    return  # don't skip tests in the meantime
     """Skip collected UI tests while widgetastic is not upgraded."""
     ui_items = [item for item in items if _is_ui_test(item.nodeid)]
     if not ui_items or _pf6_supported():
