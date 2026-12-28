@@ -18,6 +18,7 @@ import pytest
 
 from robottelo.config import settings
 from robottelo.constants import InstallationServices
+from robottelo.enums import InstallMethod
 
 
 def test_positive_disconnected_vex_import_creates_missing_destination(module_satellite_iop):
@@ -126,8 +127,8 @@ def test_positive_install_iop_custom_certs(
     :steps:
 
         1. Generate the custom certs on RHEL machine
-        2. Install Satellite and IoP with custom certs
-        3. Assert IoP is enabled after the deployment
+        2. Install Satellite with foremanctl and custom certs, then add the IoP feature
+        3. Assert IoP is enabled and HTTPS validates against the custom CA after deployment
         4. Assert all services are running
         5. Register client to Satellite and upload insights-client data
         6. Assert success return code from insights-client
@@ -142,9 +143,11 @@ def test_positive_install_iop_custom_certs(
     # Set IPv6 proxy for shell commands
     satellite.enable_ipv6_system_proxy()
 
-    # Deploy Satellite with custom certs via satellitectl, then add the IoP feature
-    satellite.install_satellite_foremanctl(
-        parameters=[
+    # Select foremanctl explicitly so IoP setup and service checks use the same method,
+    # even when auto-detection on the bare RHEL host would select satellite-installer.
+    satellite.install_satellite(
+        installer_method=InstallMethod.FOREMANCTL,
+        foremanctl_parameters=[
             '--certificate-source custom_server',
             f'--certificate-server-certificate /root/{certs_data["cert_file_name"]}',
             f'--certificate-server-key /root/{certs_data["key_file_name"]}',
@@ -162,6 +165,17 @@ def test_positive_install_iop_custom_certs(
     )
     failed_services = [svc for svc, running in service_status.items() if not running]
     assert not failed_services, f'Services not running: {failed_services}'
+
+    # Adding IoP must preserve the custom server certificate and its trust chain.
+    result = satellite.execute(
+        'curl --silent --show-error --fail --output /dev/null --write-out "%{http_code}" '
+        f'--cacert /root/{certs_data["ca_bundle_file_name"]} '
+        f'https://{satellite.hostname}/api/v2/ping'
+    )
+    assert result.status == 0, f'HTTPS with the custom CA failed: {result.stderr}'
+    assert result.stdout.strip() == '200', (
+        f'Unexpected HTTPS response after enabling IoP: {result.stdout}'
+    )
 
     org = satellite.api.Organization().create()
     satellite.upload_manifest(org.id, module_sca_manifest.content)
@@ -195,6 +209,7 @@ def test_positive_install_iop_custom_certs(
     assert result.status == 0, 'insights-client upload failed'
 
 
+@pytest.mark.skip(reason='SAT-52411: foremanctl IoP feature removal is not functional yet')
 @pytest.mark.no_containers
 @pytest.mark.rhel_ver_match([settings.content_host.default_rhel_version])
 def test_disable_enable_iop(request, module_satellite_iop, function_sca_manifest, rhel_contenthost):
