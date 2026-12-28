@@ -9,6 +9,7 @@ pytest_plugins = [
     'pytest_plugins.fixture_markers',
     'pytest_plugins.infra_dependent_markers',
     'pytest_plugins.issue_handlers',
+    'pytest_plugins.ui_interactions',
     # Temporary: skip UI tests while widgetastic uses non-PF6 aware version.
     'pytest_plugins.skip_ui_sat_pf6_widgetastic',
     'pytest_plugins.logging_hooks',
