@@ -21885,7 +21885,6 @@
             }
           ]
         },
-        
         {
           "description": "Reboot a host",
           "name": "reboot",
@@ -23951,7 +23950,6 @@
             }
           ]
         },
-        
         {
           "description": "Remove hosts from the host collection",
           "name": "remove-host",
@@ -29838,6 +29836,12 @@
           "name": "create",
           "options": [
             {
+              "help": "Boot file path, can be a URL or a valid NFS server (exclusive of the architecture)",
+              "name": "boot-path",
+              "shortname": null,
+              "value": "VALUE"
+            },
+            {
               "help": "VALUE/NUMBER     Set the current location context for the request",
               "name": "location",
               "shortname": null,
@@ -30208,6 +30212,12 @@
           "description": "Update a medium",
           "name": "update",
           "options": [
+            {
+              "help": "Boot file path, can be a URL or a valid NFS server (exclusive of the architecture)",
+              "name": "boot-path",
+              "shortname": null,
+              "value": "VALUE"
+            },
             {
               "help": "",
               "name": "id",
@@ -33448,6 +33458,91 @@
               "name": "help",
               "shortname": "h",
               "value": null
+            }
+          ],
+          "subcommands": []
+        },
+        {
+          "description": "Sync boot files for the operating system",
+          "name": "sync-boot-files",
+          "options": [
+            {
+              "help": "Print help you can find option types and the value an option can accept: One of true/false, yes/no, 1/0 Date and time in YYYY-MM-DD HH:MM:SS or ISO 8601 format Possible values are described in the option's description Path to a file Comma-separated list of key=value. JSON is acceptable and preferred way for such parameters Comma separated list of values. Values containing comma should be quoted or escaped with backslash. JSON is acceptable and preferred way for such parameters Any combination of possible values described in the option's description Numeric value. Integer Comma separated list of values defined by a schema. JSON is acceptable and preferred way for such parameters Value described in the option's description. Mostly simple string",
+              "name": "help",
+              "shortname": "h",
+              "value": null
+            },
+            {
+              "help": "",
+              "name": "id",
+              "shortname": null,
+              "value": "VALUE"
+            },
+            {
+              "help": "VALUE/NUMBER     Set the current location context for the request",
+              "name": "location",
+              "shortname": null,
+              "value": null
+            },
+            {
+              "help": "VALUE/NUMBER     Set the current location context for the request",
+              "name": "location-id",
+              "shortname": null,
+              "value": null
+            },
+            {
+              "help": "VALUE/NUMBER     Set the current location context for the request",
+              "name": "location-title",
+              "shortname": null,
+              "value": null
+            },
+            {
+              "help": "Medium name",
+              "name": "medium",
+              "shortname": null,
+              "value": "VALUE"
+            },
+            {
+              "help": "",
+              "name": "medium-id",
+              "shortname": null,
+              "value": "NUMBER"
+            },
+            {
+              "help": "VALUE/NUMBER Set the current organization context for the request",
+              "name": "organization",
+              "shortname": null,
+              "value": null
+            },
+            {
+              "help": "VALUE/NUMBER Set the current organization context for the request",
+              "name": "organization-id",
+              "shortname": null,
+              "value": null
+            },
+            {
+              "help": "VALUE/NUMBER Set the current organization context for the request",
+              "name": "organization-title",
+              "shortname": null,
+              "value": null
+            },
+            {
+              "help": "Names/ids of Capsules to associate",
+              "name": "smart-proxies",
+              "shortname": null,
+              "value": "LIST"
+            },
+            {
+              "help": "Names/ids of Capsules to associate",
+              "name": "smart-proxy-ids",
+              "shortname": null,
+              "value": "LIST"
+            },
+            {
+              "help": "Operating system title",
+              "name": "title",
+              "shortname": null,
+              "value": "VALUE"
             }
           ],
           "subcommands": []
