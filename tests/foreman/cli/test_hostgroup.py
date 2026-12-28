@@ -462,6 +462,7 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
         {
             'name': gen_string('alpha'),
             'organization-ids': content.org.id,
+            'query-organization-id': content.org.id,
             'content-source-id': content.content_source.id,
             'content-view': content.cv.name,
             'lifecycle-environment-id': content.lce.id,
@@ -480,6 +481,7 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
             'name': gen_string('alpha'),
             'parent-id': parent['id'],
             'organization-ids': content.org.id,
+            'query-organization-id': content.org.id,
             'architecture-id': content.arch.id,
             'operatingsystem-id': content.os.id,
             'kickstart-repository-id': content.ksrepo.id,
@@ -494,6 +496,7 @@ def test_positive_nested_hostgroup_inherited_cv_explicit_kickstart_repo(
             'name': gen_string('alpha'),
             'parent-id': parent['id'],
             'organization-ids': content.org.id,
+            'query-organization-id': content.org.id,
             'architecture-id': content.arch.id,
             'operatingsystem-id': content.os.id,
         }
