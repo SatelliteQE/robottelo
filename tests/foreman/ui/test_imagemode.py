@@ -35,6 +35,17 @@ from tests.foreman.longrun.test_oscap import (
 )
 
 
+@pytest.fixture
+def rex_fallback_proxy_enabled(target_sat):
+    """Ensure the Satellite can run remote execution jobs even when the host is
+    not associated with an REX-enabled proxy (common for broker-provisioned
+    bootc hosts), by enabling remote_execution_fallback_proxy."""
+    default = target_sat.update_setting('remote_execution_fallback_proxy', True)
+    yield
+    if default is not None:
+        target_sat.update_setting('remote_execution_fallback_proxy', default)
+
+
 def test_bootc_booted_container_images(
     target_sat, dummy_bootc_host, function_ak_with_cv, function_org
 ):
@@ -107,7 +118,9 @@ def test_bootc_host_details(target_sat, dummy_bootc_host, function_ak_with_cv, f
         )
 
 
-def test_bootc_rex_job(target_sat, bootc_host, function_ak_with_cv, function_org):
+def test_bootc_rex_job(
+    target_sat, bootc_host, function_ak_with_cv, function_org, rex_fallback_proxy_enabled
+):
     """Run all bootc rex job (switch, upgrade, rollback, status) through Host Details UI
 
     :id: ef92a5f7-8cc7-4849-822c-90ea68b10554
@@ -245,6 +258,14 @@ def test_positive_oscap_remediation_bootc(module_org, default_smart_proxy, targe
 
     :Verifies: SAT-31579
     """
+    # Check for required Ansible role before creating resources
+    target_sat.cli.Ansible.roles_import({'proxy-id': default_smart_proxy.id})
+    target_sat.cli.Ansible.variables_import({'proxy-id': default_smart_proxy.id})
+    roles = target_sat.cli.Ansible.roles_list({'search': 'foreman_scap_client'})
+    if not roles:
+        pytest.skip('foreman_scap_client Ansible role not available in this environment')
+    role_id = roles[0].get('id')
+
     ak_name = f'ak_{gen_string("alpha")}_rhel10'
     cv_name = f'cv_{gen_string("alpha")}_rhel10'
     profile = OSCAP_PROFILE['cbrhel10']
@@ -277,10 +298,6 @@ def test_positive_oscap_remediation_bootc(module_org, default_smart_proxy, targe
     contenthost = bootc_host
     os_version = contenthost.os_version.major
     distro = f'rhel{os_version}'
-
-    target_sat.cli.Ansible.roles_import({'proxy-id': default_smart_proxy.id})
-    target_sat.cli.Ansible.variables_import({'proxy-id': default_smart_proxy.id})
-    role_id = target_sat.cli.Ansible.roles_list({'search': 'foreman_scap_client'})[0].get('id')
 
     # Create a hostgroup
     hgrp_name = gen_string('alpha')
