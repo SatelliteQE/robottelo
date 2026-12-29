@@ -1,4 +1,5 @@
 import copy
+import shlex
 import socket
 
 from box import Box
@@ -295,10 +296,12 @@ def enroll_configure_rhsso_external_auth(request, module_target_sat):
     """Enroll the Satellite6 Server to an RHSSO Server."""
     if hasattr(request, 'param') and request.param:
         uri = f'https://{settings.rhbk.host_name}:{settings.rhbk.host_port}'
+        admin_username = settings.rhbk.rhbk_user
         password = settings.rhbk.rhbk_password
         realm = settings.rhbk.realm
     else:
         uri = f'https://{settings.rhsso.host_name}:443'
+        admin_username = 'admin'
         password = settings.rhsso.rhsso_password
         realm = settings.rhsso.realm
     if settings.robottelo.rhel_source == "ga":
@@ -316,7 +319,7 @@ def enroll_configure_rhsso_external_auth(request, module_target_sat):
             f'KEYCLOAK_ADMIN_PASSWORD={password} keycloak-httpd-client-install'
             f' --app-name foreman-openidc'
             f' --keycloak-server-url {uri}'
-            f' --keycloak-admin-username "admin"'
+            f' --keycloak-admin-username {shlex.quote(admin_username)}'
             f' --keycloak-realm "{realm}"'
             f' --keycloak-admin-realm master'
             f' --keycloak-auth-role root-admin -t openidc -l /users/extlogin --force'
